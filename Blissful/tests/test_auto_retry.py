@@ -96,3 +96,48 @@ def test_due_top_level_retry_is_started_with_original_job(tmp_path):
     assert called['retry_job_id'] == job['id']
     assert called['album_ids'] == [7]
     assert called['apply'] is True
+
+
+def test_schedule_retry_stops_after_five_attempts(tmp_path):
+    manager = make_manager(tmp_path)
+    job, _ = manager.enqueue('album', {'artist': 'A', 'album': 'B'})
+    manager.update_job(job['id'], status='failed', failure_reason='boom',
+                       attempts=5)
+
+    retried = manager.schedule_retry(job['id'], 'boom')
+
+    assert retried['status'] == 'failed'
+    assert 'limit' in retried['failure_reason']
+    assert retried.get('next_attempt_at') is None
+
+
+def test_worker_caps_retry_rounds_at_five(tmp_path):
+    manager = make_manager(tmp_path, {
+        'success': False, 'pending_tracks': ['t'], 'rounds': 5})
+    job, _ = manager.enqueue('album', {'artist': 'A', 'album': 'B'})
+
+    manager._process(manager._next_pending())
+
+    stored = manager.get_job(job['id'])
+    assert stored['status'] == 'failed'
+    assert 'round limit' in stored['failure_reason']
+    assert stored.get('next_attempt_at') is None
+    assert stored.get('finished_at')
+
+
+def test_due_top_level_retry_stops_at_cap(tmp_path):
+    manager = make_manager(tmp_path)
+    job, _ = manager.enqueue('search', {'album_ids': [7], 'apply': True},
+                             dedupe_key='cap-test')
+    manager.update_job(job['id'], status='pending', attempts=5,
+                       next_attempt_at=0)
+
+    service = WantedSearchService(ConfigStub(), object, job_manager=manager)
+    called = {}
+    service.search = lambda **kwargs: called.update(kwargs)
+    service._process_due_retries()
+
+    assert not called
+    stored = manager.get_job(job['id'])
+    assert stored['status'] == 'failed'
+    assert 'limit' in stored['failure_reason']

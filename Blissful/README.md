@@ -110,6 +110,8 @@ curl -s http://localhost:7373/api/health
 - 📱 **Compact Toast** - On mobile, tap the job toast to shrink it to a rounded square and tap again to expand
 - 🧱 **Hardened Architecture** - One owner for run state, validated configuration, and CI-enforced tests to reduce regressions
 - 🔐 **Optional API Security** - Bearer-token auth and restricted CORS for exposing Blissful beyond a trusted LAN
+- 🚫 **Bounded Retries** - Automatic retries are capped at 5 rounds / 5 attempts per job; after the cap the job stops requeuing and keeps the reason.
+- 🕰️ **Duration Two-Pass Fallback** - Tracks rejected by the primary duration tolerance are retried as a second pass against a looser fallback tolerance (`max_duration_fallback_deviation`), keeping the closest candidate.
 
 ---
 

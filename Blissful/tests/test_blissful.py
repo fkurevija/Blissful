@@ -32,7 +32,7 @@ def test_config_defaults_include_runtime_keys_without_spotify_source():
     assert cfg['auth_token'] == ''
     assert cfg['enable_pot_provider'] is True
     assert cfg['pot_provider_url'] == 'http://blissful-pot:4416'
-    assert cfg['max_duration_deviation'] == 0.10
+    assert cfg['max_duration_deviation'] == 0.20
     assert all('spotify' not in str(p).lower() for p in cfg['source_priorities'])
     assert cfg['spotify_metadata_enabled'] is False
 

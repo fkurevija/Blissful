@@ -141,6 +141,23 @@ downloads/
 - **Mono (1)** - Save space
 - **Surround** - Multi-channel audio
 
+### **Duration verification**
+
+When Lidarr supplies an expected track length, downloaded candidates are checked
+against it. YouTube/YouTube Music rips can differ slightly from the album track,
+so the default tolerance is **0.20 (20%)**:
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `validate_duration` | `true` | Enable the duration check |
+| `max_duration_deviation` | `0.20` | Primary tolerance: candidates outside it are rejected in pass 1 |
+| `max_duration_fallback_deviation` | `0.25` | Two-pass fallback: if every candidate fails pass 1, the closest one is accepted if it is within this looser tolerance |
+
+Both tolerances are fractions (0–1) or whole percentages (e.g. `25` → 25%).
+The fallback tolerance is never tighter than the primary tolerance. The fallback
+keeps only the closest candidate and still honours AcoustID verification when
+it is enabled.
+
 ---
 
 ## 🗺️ Path Mapping
@@ -687,9 +704,10 @@ config.json to restore synchronous album downloads.
 
 Failed album download jobs retry **per track**: a failed track does not stop
 the rest of the album, and only the tracks that failed are attempted again in
-the next round. Rounds continue until every track succeeds or you cancel the
-job; successful tracks are never re-downloaded. Wanted-search and stale-cleanup
-runs retry on the same job indefinitely when the run itself fails. Retries use
+the next round. A job is capped at **5 retry rounds / 5 attempts**: once the cap
+is reached it finishes as failed with a `retry limit reached` reason instead of
+requeuing forever; successful tracks are never re-downloaded. Wanted-search and
+stale-cleanup runs follow the same 5-attempt cap when the run itself fails. Retries use
 capped exponential backoff (30s, 1m, 2m, 4m, then 5m maximum, with jitter) so
 rate limits are respected; the Downloads tab shows `retry Ns` on pending jobs.
 **Cancel** on a pending or running job stops further retries permanently —

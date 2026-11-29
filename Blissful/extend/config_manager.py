@@ -164,7 +164,8 @@ class ConfigManager:
             'ytdlp_js_runtimes': {},
             # Download trust settings.
             'validate_duration': True,
-            'max_duration_deviation': 0.10,
+            'max_duration_deviation': 0.20,
+            'max_duration_fallback_deviation': 0.25,
             'use_lidarr_naming': True,
             'enable_jobs': True,
             'auto_retry_failed': False,
@@ -392,6 +393,13 @@ class ConfigManager:
                 deviation = float(config['max_duration_deviation'])
                 if 0 <= deviation <= 1:
                     validated['max_duration_deviation'] = deviation
+            except (ValueError, TypeError):
+                pass
+        if 'max_duration_fallback_deviation' in config:
+            try:
+                deviation = float(config['max_duration_fallback_deviation'])
+                if 0 <= deviation <= 1:
+                    validated['max_duration_fallback_deviation'] = deviation
             except (ValueError, TypeError):
                 pass
         if 'metadata_provider_order' in config and isinstance(config['metadata_provider_order'], list):

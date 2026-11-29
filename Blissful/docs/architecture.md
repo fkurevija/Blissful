@@ -90,3 +90,6 @@ their result.
 7. Secrets are masked on read and round-trip with `***KEEP_EXISTING***` on save.
 8. Stale candidates come only from Lidarr's Activity Queue; skipping a
    re-download never skips the queue-row deletion after import is confirmed.
+9. Retries are bounded to 5 rounds / 5 attempts; a capped job is terminal and
+   never requeued. The two-pass duration fallback keeps only the closest
+   candidate within the looser fallback tolerance.

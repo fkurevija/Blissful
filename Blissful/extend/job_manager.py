@@ -20,6 +20,8 @@ from extend.domain import TERMINAL_STATUSES
 
 RETRY_BASE_SECONDS = 30.0
 RETRY_MAX_SECONDS = 300.0
+MAX_RETRY_ROUNDS = 5
+MAX_JOB_ATTEMPTS = 5
 
 
 def _now():
@@ -234,6 +236,17 @@ class JobManager:
                 if job.get('status') == 'cancelled':
                     return None
                 attempts = int(job.get('attempts', 0)) + 1
+                if attempts > MAX_JOB_ATTEMPTS:
+                    job['status'] = 'failed'
+                    job['failure_reason'] = (
+                        'retry attempt limit reached (%s)' % MAX_JOB_ATTEMPTS)
+                    job['finished_at'] = _now()
+                    job['updated_at'] = _now()
+                    self._append_log_locked(
+                        job, 'retry limit reached',
+                        attempts=int(job.get('attempts', 0) or 0))
+                    self._persist()
+                    return dict(job)
                 delay = self.retry_delay(attempts)
                 job['status'] = 'pending'
                 job['failure_reason'] = reason or None
@@ -511,6 +524,7 @@ class JobManager:
 
     def _process(self, job):
         payload = job.get('payload', {})
+        cap_rounds = False
         logger.info("Processing job %s for %s - %s", job['id'], payload.get('artist'), payload.get('album'))
         self.append_log(job['id'], 'job started',
                         artist=payload.get('artist'),
@@ -538,7 +552,17 @@ class JobManager:
             elif result.get('pending_tracks'):
                 # Some tracks failed this round; requeue this job so the
                 # single worker can serve other jobs and retries in between.
-                status, reason = 'pending', None
+                try:
+                    rounds = int((result or {}).get('rounds', 1))
+                except (TypeError, ValueError):
+                    rounds = 1
+                if rounds >= MAX_RETRY_ROUNDS:
+                    status = 'failed'
+                    reason = ('retry round limit reached (%s): %s track(s) unresolved'
+                              % (MAX_RETRY_ROUNDS, len(result['pending_tracks'])))
+                    cap_rounds = True
+                else:
+                    status, reason = 'pending', None
             else:
                 status = 'succeeded' if result.get('success') else 'failed'
             failures = [{
@@ -556,6 +580,9 @@ class JobManager:
                     for item in failures[:5])
             else:
                 reason = result.get('error', 'Download failed')
+            if cap_rounds:
+                reason = ('retry round limit reached (%s): %s track(s) unresolved'
+                          % (MAX_RETRY_ROUNDS, len(result['pending_tracks'])))
         except Exception as exc:
             logger.error("Job %s failed: %s", job['id'], exc, exc_info=True)
             status, reason, result = 'failed', str(exc), None
@@ -568,6 +595,10 @@ class JobManager:
                         reason = 'cancelled by user'
                     current['status'] = status
                     current['failure_reason'] = reason
+                    if cap_rounds:
+                        current['attempts'] = max(
+                            int(current.get('attempts', 0) or 0),
+                            MAX_JOB_ATTEMPTS)
                     completed = (result or {}).get(
                         'completed_tracks', (result or {}).get('successful'))
                     total = (result or {}).get('total_tracks')
@@ -614,5 +645,5 @@ class JobManager:
                         failure_reason=reason,
                         failures=failures[:5])
         logger.info("Job %s finished: %s", job['id'], status)
-        if status == 'failed' and job.get('kind') in self.managed_kinds:
+        if status == 'failed' and not cap_rounds and job.get('kind') in self.managed_kinds:
             self.schedule_retry(job['id'], reason)

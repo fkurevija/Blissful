@@ -66,6 +66,23 @@ details keep moving instead of appearing frozen between source attempts.
 Only the selected candidate is downloaded — the search page is inspected once,
 then that result is processed, so a depth of 10 no longer fetches 10 videos.
 
+### Bounded retries and duration fallback
+
+Album jobs retry failed tracks in rounds, but a job never requeues forever:
+automatic work stops after **5 retry rounds / 5 attempts** and the job finishes
+as failed with a `retry limit reached` reason. Wanted-search and stale-cleanup
+runs use the same attempt cap. A manual retry from the Downloads tab can still
+be used after the cap; it counts as another attempt.
+
+Each downloaded candidate is checked against Lidarr's expected duration. The
+primary tolerance is `max_duration_deviation` (default **0.20**). If every
+candidate misses the primary tolerance, Blissful makes a **second pass** over
+the rejected candidates and accepts the closest one when it is within
+`max_duration_fallback_deviation` (default **0.25**); the other rejected files
+are deleted. This compensates for YouTube/YouTube Music versions that run a
+little longer or shorter than the album track. Set the fallback to the same
+value as the primary to disable the second pass.
+
 ### Already-imported albums
 
 Cleanup records an album as imported as soon as gap-fill succeeds, before the

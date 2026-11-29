@@ -450,6 +450,7 @@ class DownloadManager:
                 candidate_index=0, candidate_total=0)
 
             tolerance = self._duration_tolerance()
+            duration_rejects = []
             downloaded_file = None
             final_duration = None
             final_thumbnail = None
@@ -474,9 +475,22 @@ class DownloadManager:
                     duration = result.get('duration')
                     if expected_duration is not None and not self.is_duration_acceptable(
                             duration, expected_duration, tolerance):
+                        deviation = None
+                        try:
+                            deviation = abs(float(duration) - float(expected_duration)) / float(expected_duration)
+                        except (TypeError, ValueError, ZeroDivisionError):
+                            deviation = None
                         rejected = result.get('file_path')
-                        if rejected:
-                            self._delete_file(rejected)
+                        if deviation is None or rejected is None:
+                            if rejected:
+                                self._delete_file(rejected)
+                        else:
+                            duration_rejects.append({
+                                'source': source,
+                                'file_path': rejected,
+                                'duration': duration,
+                                'deviation': deviation,
+                                'thumbnail_path': result.get('thumbnail_path')})
                         logger.warning(
                             'Rejected candidate from %s: duration %s outside tolerance of %ss',
                             source, duration, expected_duration)
@@ -523,6 +537,47 @@ class DownloadManager:
                     last_error = str(e)
                     self._add_source_attempt(source, 'failed', last_error)
                     continue
+
+            # Two-pass duration fallback
+            if not downloaded_file and expected_duration is not None and duration_rejects:
+                fallback_tol = self._duration_fallback_tolerance(tolerance)
+                best = min(duration_rejects, key=lambda d: d['deviation'])
+                if best and best['deviation'] <= fallback_tol:
+                    candidate = best['file_path']
+                    if candidate and os.path.isfile(candidate):
+                        verify_ok = True
+                        acoustid_info = None
+                        info = None
+                        if self._as_bool(self._cfg('acoustid_verify_enabled', False), False) \
+                                and self.acoustid_client is not None:
+                            try:
+                                info = self.acoustid_client.verify_file(
+                                    candidate, artist=artist, title=title)
+                            except Exception:
+                                logger.debug('AcoustID verification unavailable')
+                            if info and not info.get('verified'):
+                                verify_ok = False
+                                logger.warning('Fallback candidate from %s failed AcoustID verification', best['source'])
+                                self._delete_file(candidate)
+                            elif info:
+                                acoustid_info = info
+                        if verify_ok:
+                            downloaded_file = candidate
+                            final_duration = best['duration']
+                            final_thumbnail = best['thumbnail_path']
+                            final_acoustid = acoustid_info
+                            self._add_source_attempt(best['source'], 'accepted-fallback',
+                                                        f'duration deviation {best["deviation"]*100:.1f}%')
+                            self._set_download_progress(status='downloaded', source=best['source'], pending=0)
+                    else:
+                        logger.warning('No candidate within fallback duration tolerance (best deviation %.1f%% vs limit %.1f%%)', best['deviation']*100, fallback_tol*100)
+                else:
+                    logger.warning('Best fallback candidate exceeds two-pass fallback tolerance (%.1f%% > %.1f%%)', best['deviation']*100, fallback_tol*100)
+
+                # delete remaining rejected files
+                for r in duration_rejects:
+                    if r['file_path'] != downloaded_file:
+                        self._delete_file(r['file_path'])
 
             if downloaded_file:
                 return {
@@ -675,6 +730,18 @@ class DownloadManager:
         if tolerance > 1:
             tolerance = tolerance / 100.0
         return tolerance
+
+    def _duration_fallback_tolerance(self, primary: float) -> float:
+        raw = self._cfg('max_duration_fallback_deviation', 0.25)
+        try:
+            tolerance = float(raw)
+        except (TypeError, ValueError):
+            tolerance = 0.25
+        if tolerance < 0:
+            tolerance = 0.25
+        if tolerance > 1:
+            tolerance = tolerance / 100.0
+        return max(primary, tolerance)
 
     @staticmethod
     def _delete_file(path):

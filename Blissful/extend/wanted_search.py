@@ -62,6 +62,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 from extend.domain import CLEANUP, RUN_KINDS, SEARCH
+from extend.job_manager import MAX_JOB_ATTEMPTS
 from extend.run_coordinator import RunCoordinator
 from extend.orchestration import coerce_ids
 
@@ -2028,6 +2029,15 @@ class WantedSearchService:
 
             if isinstance(due, (int, float)) and due > now:
 
+                continue
+
+            attempts = int(job.get('attempts', 0) or 0)
+            if attempts >= MAX_JOB_ATTEMPTS:
+                self.job_manager.update_job(
+                    job['id'], status='failed',
+                    failure_reason='retry attempt limit reached (5)')
+                self.job_manager.append_log(
+                    job['id'], 'retry limit reached', attempts=attempts)
                 continue
 
             payload = job.get('payload') or {}
