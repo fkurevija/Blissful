@@ -30,6 +30,7 @@ class AuthManager:
             config = self.config_manager.get_config()
             jellyfin_url = config.get('jellyfin_url', '').strip()
             jellyfin_api_key = config.get('jellyfin_api_key', '').strip()
+            ca_bundle = (config.get('ca_bundle') or '').strip() or None
             
             logger.info(f"Attempting Jellyfin authentication for user: {username}")
             logger.info(f"Jellyfin URL: {jellyfin_url}")
@@ -73,7 +74,8 @@ class AuthManager:
             }
             
             try:
-                response = req.post(auth_url, json=payload, headers=headers, timeout=30, verify=False)
+                response = req.post(auth_url, json=payload, headers=headers, timeout=30,
+                                    verify=ca_bundle or True)
                 
                 logger.info(f"Jellyfin response status: {response.status_code}")
                 
@@ -153,6 +155,7 @@ class AuthManager:
             config = self.config_manager.get_config()
             emby_url = config.get('emby_url', '').strip()
             emby_api_key = config.get('emby_api_key', '').strip()
+            ca_bundle = (config.get('ca_bundle') or '').strip() or None
             
             logger.info(f"Attempting Emby authentication for user: {username}")
             logger.info(f"Emby URL: {emby_url}")
@@ -196,7 +199,8 @@ class AuthManager:
             }
             
             try:
-                response = req.post(auth_url, json=payload, headers=headers, timeout=30, verify=False)
+                response = req.post(auth_url, json=payload, headers=headers, timeout=30,
+                                    verify=ca_bundle or True)
                 
                 logger.info(f"Emby response status: {response.status_code}")
                 
