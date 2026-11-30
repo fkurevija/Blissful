@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Blissful - Lidarr Music Downloader
 // @namespace    http://tampermonkey.net/
-// @version      1.4.2
+// @version      1.4.3
 // @description  Download missing tracks, albums, or everything from Lidarr using Blissful microservice
 // @author       Blissful
 // @match        http://localhost:8686/*
@@ -25,7 +25,7 @@
     // The generator replaces this with the live server URL.
     const DEFAULT_MICROSERVICE_URL = 'http://localhost:7373';
 
-    console.log('[Blissful] Script starting v1.4.2...');
+    console.log('[Blissful] Script starting v1.4.3...');
 
     // Compatibility layer for Greasemonkey 4 and Tampermonkey
     const GM_API = {
@@ -246,29 +246,48 @@
         }
     }
 
-    // Download album
-    async function downloadAlbum(artist, album, tracks) {
-        console.log('[Blissful] Downloading album:', artist, '-', album, `(${tracks.length} tracks)`);
-        showNotification(`Starting: ${album} (${tracks.length} tracks)`, 'info');
-
+    // Backfill only the tracks Lidarr still reports as missing.
+    async function downloadAlbum(artist, album, albumUrl) {
+        const albumId = getAlbumIdFromUrl(albumUrl) || getAlbumIdFromUrl();
+        if (!albumId) {
+            showNotification('Cannot find the Lidarr album id for this album', 'error');
+            return { success: false, error: 'No album id' };
+        }
         try {
+            const info = await apiRequest(`/api/album-tracks/${albumId}`);
+            if (!info.success) {
+                throw new Error(info.error || 'Could not read Lidarr tracks');
+            }
+            const allTracks = (info.tracks || []).filter(t => t && t.title);
+            const missing = allTracks.filter(t => !t.hasFile).map(t => ({
+                title: t.title,
+                trackNumber: t.trackNumber,
+                id: t.id
+            }));
+            console.log('[Blissful] Missing tracks for album:', albumId,
+                missing.length, 'of', allTracks.length);
+            if (!missing.length) {
+                showNotification(`All tracks already in Lidarr: ${album}`, 'info');
+                return { success: true, total_tracks: 0,
+                    skipped_existing: allTracks.length };
+            }
             const result = await apiRequest('/api/download-album', {
                 artist,
                 album,
-                tracks: tracks.map(t => ({ title: t.title }))
+                album_id: albumId,
+                tracks: missing,
+                source: 'userscript-album'
             });
-
             if (result.success) {
-                console.log('[Blissful] Album download complete:', result);
+                console.log('[Blissful] Missing-track download queued:', result);
                 showNotification(
-                    `✓ Complete: ${result.successful}/${result.total_tracks} tracks`,
-                    result.failed > 0 ? 'warning' : 'success'
+                    `Queued ${result.tracks_queued || missing.length} missing tracks from ${album}`,
+                    'success'
                 );
             } else {
                 console.error('[Blissful] Album download failed:', result.error);
                 showNotification(`✗ Failed: ${result.error}`, 'error');
             }
-
             return result;
         } catch (error) {
             console.error('[Blissful] Error:', error);
@@ -310,8 +329,16 @@
     let lastAlbumId = null;
 
     // Extract album ID from URL
-    function getAlbumIdFromUrl() {
-        const match = window.location.pathname.match(/\/album\/([a-zA-Z0-9-]+)/);
+    function getAlbumIdFromUrl(url) {
+        let path = window.location.pathname;
+        if (url) {
+            try {
+                path = new URL(url, window.location.origin).pathname;
+            } catch (error) {
+                path = String(url);
+            }
+        }
+        const match = path.match(/\/album\/([a-zA-Z0-9-]+)/);
         return match ? match[1] : null;
     }
 
@@ -502,15 +529,16 @@
             iconButton.addEventListener('click', async (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                
-                // Don't navigate - instead show a message that this will be implemented
-                showNotification(`Album download coming soon! For now, visit the album page to download individual tracks.`, 'info');
-                
-                // TODO: Implement album-level download API call
-                // For now, navigate to album page
-                setTimeout(() => {
-                    window.location.href = albumUrl;
-                }, 1500);
+
+                iconButton.innerHTML = '⏳';
+                iconButton.style.cursor = 'wait';
+                iconButton.disabled = true;
+
+                const result = await downloadAlbum(artistName, albumTitle, albumUrl);
+                iconButton.innerHTML = result.success ? '✓' : '✗';
+                iconButton.style.background = result.success ? '#10b981' : '#ef4444';
+                iconButton.style.cursor = 'pointer';
+                iconButton.disabled = false;
             });
 
             // Insert icon button after the existing search buttons
@@ -691,7 +719,7 @@
 
     // Initialize
     async function init() {
-        console.log('[Blissful] Initializing userscript v1.4.2');
+        console.log('[Blissful] Initializing userscript v1.4.3');
         console.log('[Blissful] Page URL:', window.location.href);
         console.log('[Blissful] DOM state:', document.readyState);
 

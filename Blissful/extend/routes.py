@@ -212,7 +212,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     
     @app.route('/api/download-album', methods=['POST'])
     def download_album():
-        """Download all tracks in an album"""
+        """Queue only the tracks Lidarr still reports as missing."""
         data = request.json
         
         required_fields = ['artist', 'album', 'tracks']
@@ -223,13 +223,81 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
                     'error': f'Missing required field: {field}'
                 }), 400
         
+        tracks = data.get('tracks', [])
+        album_id = data.get('album_id')
+        skipped_existing = 0
+        if album_id and tracks:
+            # Lidarr is authoritative for which tracks are already imported:
+            # a manual album download backfills gaps, it never re-downloads
+            # the whole album. A failed lookup keeps the supplied track list
+            # so a Lidarr outage cannot block a manual download.
+            try:
+                status = album_manager.get_album_tracks(album_id)
+            except Exception as exc:
+                logger.warning('Cannot check missing tracks for album %s: %s',
+                               album_id, exc)
+                status = None
+            if status and status.get('success'):
+                def norm(value):
+                    return ' '.join(str(value or '').strip().lower().split())
+
+                lidarr_tracks = [t for t in (status.get('tracks') or [])
+                                 if isinstance(t, dict)]
+                existing_ids = {str(t.get('id')) for t in lidarr_tracks
+                                if t.get('hasFile') and t.get('id') is not None}
+                existing_titles = {norm(t.get('title')) for t in lidarr_tracks
+                                   if t.get('hasFile') and norm(t.get('title'))}
+                existing_numbered = {
+                    (norm(t.get('title')), str(t.get('trackNumber')))
+                    for t in lidarr_tracks
+                    if t.get('hasFile') and norm(t.get('title'))
+                    and t.get('trackNumber') is not None
+                }
+                all_titles = [norm(t.get('title')) for t in lidarr_tracks
+                              if norm(t.get('title'))]
+                unique_titles = {title for title in all_titles
+                                 if all_titles.count(title) == 1}
+
+                def already_imported(track):
+                    if not isinstance(track, dict):
+                        return False
+                    if track.get('hasFile') is False:
+                        return False
+                    if track.get('hasFile') is True:
+                        return True
+                    ids = [track.get('id'), track.get('trackId')]
+                    if any(value is not None and str(value) in existing_ids
+                           for value in ids):
+                        return True
+                    title = norm(track.get('title'))
+                    if not title:
+                        return False
+                    if track.get('trackNumber') is not None:
+                        return ((title, str(track.get('trackNumber')))
+                                in existing_numbered)
+                    return title in existing_titles and title in unique_titles
+
+                before = len(tracks)
+                tracks = [t for t in tracks if not already_imported(t)]
+                skipped_existing = before - len(tracks)
+
+        if not tracks:
+            return jsonify({
+                'success': True,
+                'queued': False,
+                'tracks_queued': 0,
+                'skipped_existing': skipped_existing,
+                'message': 'No missing tracks for this album',
+            }), 200
+
         payload = {
             'artist': data.get('artist'),
             'album': data.get('album'),
-            'album_id': data.get('album_id'),
-            'tracks': data.get('tracks', []),
+            'album_id': album_id,
+            'tracks': tracks,
             'target_path': data.get('target_path', ''),
             'source': data.get('source', 'manual'),
+            'skipped_existing': skipped_existing,
         }
         if job_manager and config_manager.get_setting('enable_jobs', True):
             job, duplicate = job_manager.enqueue('album', payload)
@@ -238,9 +306,12 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
                 'queued': True,
                 'duplicate': duplicate,
                 'job': job,
+                'tracks_queued': len(tracks),
+                'skipped_existing': skipped_existing,
             }), 202
         result = album_manager.download_album(**{k: payload[k] for k in
                                                  ('artist', 'album', 'tracks', 'target_path')})
+        result['skipped_existing'] = skipped_existing
         return jsonify(result)
 
     # ==================== JOB ROUTES ====================
