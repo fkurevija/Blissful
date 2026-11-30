@@ -1000,9 +1000,23 @@ function showJobDetails(jobId) {
     dlState.patch('details', { jobId: jobId }, { source: 'details' });
     renderJobDetails(dlState.get('jobs').find(j => j.id === jobId) ||
         { id: jobId, status: 'pending' });
+    // renderJobDetails runs while the pane is hidden, so its scrollTop write
+    // has no layout to act on. Every open is a fresh first render: reset the
+    // follow flag, then scroll once the pane is visible. After that the
+    // existing wasAtBottom check keeps following only while the user stays
+    // at the bottom (or jumps back with "Jump to last").
+    const openedLog = detailsPane._logPane;
+    if (openedLog) delete openedLog.dataset.init;
+    const followOnOpen = () => {
+        if (detailsJobId !== jobId || !openedLog) return;
+        openedLog.scrollTop = openedLog.scrollHeight;
+        openedLog.dataset.init = '1';
+    };
     // Tracked poll handle; no local bare setInterval survives a close.
     dlScheduler.start('details', refreshJobDetails, 1500, { immediate: false });
     detailsPane.style.display = 'flex';
+    followOnOpen();
+    requestAnimationFrame(followOnOpen);
     if (!detailsSelectionWired) {
         document.addEventListener('selectionchange', handleDetailsSelection);
         detailsSelectionWired = true;
