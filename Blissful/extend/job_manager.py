@@ -17,6 +17,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 from extend.domain import TERMINAL_STATUSES
+from extend.state_guard import StateGuard
 
 RETRY_BASE_SECONDS = 30.0
 RETRY_MAX_SECONDS = 300.0
@@ -48,29 +49,39 @@ class JobManager:
         # time.time() loses a few microseconds to float rounding and makes
         # dedupe fail intermittently.
         self._instance_id = uuid.uuid4().hex
+        # A corrupt jobs file is quarantined before it is ever overwritten;
+        # writes stay blocked until acknowledge_corrupt_state() is called.
+        self._state_guard = StateGuard()
         self.jobs = self._load()
 
     # ------------------------------------------------------------------ persistence
     def _load(self):
-        try:
-            if self.storage_path.exists():
-                data = json.loads(self.storage_path.read_text(encoding='utf-8'))
-                if isinstance(data, list):
-                    # A worker killed mid-run cannot still be running.
-                    for job in data:
-                        if job.get('status') == 'running':
-                            job['status'] = 'cancelled'
-                            job['failure_reason'] = 'Interrupted by restart'
-                    return data
-        except Exception as exc:
-            logger.warning("Could not load jobs file: %s", exc)
+        data, _quarantined = self._state_guard.load(self.storage_path, [])
+        if isinstance(data, list):
+            # A worker killed mid-run cannot still be running.
+            for job in data:
+                if job.get('status') == 'running':
+                    job['status'] = 'cancelled'
+                    job['failure_reason'] = 'Interrupted by restart'
+            return data
         return []
 
+    def acknowledge_corrupt_state(self):
+        """Explicit operator acknowledgement: allow writes again."""
+        return self._state_guard.acknowledge()
+
     def _persist(self):
+        if not self._state_guard.can_write():
+            logger.error(
+                "Refusing to write %s: corrupt jobs backup awaiting "
+                "explicit acknowledgement at %s",
+                self.storage_path, self._state_guard.pending)
+            return False
         self.storage_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.storage_path.with_suffix('.json.tmp')
         tmp.write_text(json.dumps(self.jobs, indent=2), encoding='utf-8')
         tmp.replace(self.storage_path)
+        return True
 
     # ------------------------------------------------------------------ public API
     def enqueue(self, kind, payload, dedupe_key=None, parent_id=None):

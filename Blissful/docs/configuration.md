@@ -152,6 +152,7 @@ so the default tolerance is **0.20 (20%)**:
 | `validate_duration` | `true` | Enable the duration check |
 | `max_duration_deviation` | `0.20` | Primary tolerance: candidates outside it are rejected in pass 1 |
 | `max_duration_fallback_deviation` | `0.25` | Two-pass fallback: if every candidate fails pass 1, the closest one is accepted if it is within this looser tolerance |
+| `ca_bundle` | `` | Path to a CA bundle PEM used to verify TLS when posting credentials to Jellyfin/Emby; empty means the system store |
 
 Both tolerances are fractions (0–1) or whole percentages (e.g. `25` → 25%).
 The fallback tolerance is never tighter than the primary tolerance. The fallback
@@ -678,11 +679,11 @@ Blissful has an **optional API token**, off by default. Set `auth_token` under
 **Tools → API Security**, or supply `BLISSFUL_AUTH_TOKEN` in the container
 environment (the environment value wins). When enabled:
 
-- Every `/api/` route except `/api/health` requires `Authorization: Bearer <token>`
-  (or `X-Blissful-Token`) for **cross-origin** requests.
-- Requests from the bundled web UI (same origin) work without a token; a page
-  on another site cannot call Blissful's API. The login-free health check stays
-  public for Docker/uptime monitors.
+- Every `/api/` route except `/api/health` requires `Authorization: Bearer ***  (or `X-Blissful-Token`), **regardless of Origin**.
+- The bundled web UI works because the token is rendered into each served page
+  and sent as `X-Blissful-Token` on every API call (it doubles as the CSRF
+  token). A page on another site cannot read it and cannot call Blissful's API.
+  The login-free health check stays public for Docker/uptime monitors.
 - The generated userscript carries the token, so reinstall it after changing
   the token. Set `BLISSFUL_ALLOWED_ORIGINS` (comma-separated origins) if your
   Lidarr URL is on a different host and the userscript needs CORS access.

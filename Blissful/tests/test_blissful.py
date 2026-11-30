@@ -17,7 +17,7 @@ sys.path.insert(0, str(APP_DIR))
 
 from extend.config_manager import ConfigManager  # noqa: E402
 from extend.download_manager import DownloadManager  # noqa: E402
-from extend.wanted_search import WantedSearchService  # noqa: E402
+from extend.wanted_search import WantedSearchService, SEARCH  # noqa: E402
 
 from extend.audio_converter import AudioConverter  # noqa: E402
 from extend.album_manager import AlbumManager  # noqa: E402
@@ -164,7 +164,7 @@ def test_auth_gates_api_but_not_health(monkeypatch, tmp_path):
 
     monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', 'topsecret')
     cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
-    app = Flask(__name__)
+    app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / 'templates'))
     install_auth(app, cfg)
 
     class Stub:
@@ -194,8 +194,14 @@ def test_auth_gates_api_but_not_health(monkeypatch, tmp_path):
         ok = dict(cross_site, Authorization='Bearer topsecret')
         assert client.get('/api/config', headers=ok).status_code == 200
         assert client.post('/api/config', json={}, headers=cross_site).status_code == 401
-        # The bundled UI is same-origin and needs no token header.
-        assert client.get('/api/config', headers={'Origin': 'http://localhost'}).status_code == 200
+        # Origin does not matter: same-origin API requests need the token too.
+        assert client.get('/api/config', headers={'Origin': 'http://localhost'}).status_code == 401
+        token_only = {'X-Blissful-Token': 'topsecret'}
+        assert client.get('/api/config', headers=token_only).status_code == 200
+        # The token is rendered into the page so same-origin UI fetch calls work.
+        page = client.get('/')
+        assert page.status_code == 200
+        assert b'topsecret' in page.data
 
 
 def test_job_queue_dedupe_and_retry(tmp_path):
@@ -889,7 +895,7 @@ def test_wanted_service_tracks_active_run(tmp_path):
     active = svc.get_active()
     assert active['kind'] == 'cleanup'
     assert active['phase'] == 'searching'
-    svc._finish_active('completed')
+    svc._finish_active('completed', kind='cleanup')
     assert svc.get_active() is None
     assert svc.get_last_activity()['status'] == 'completed'
 
@@ -1435,7 +1441,7 @@ def test_search_progress_does_not_pollute_cleanup_run(tmp_path):
 
     svc = _wanted_service(tmp_path, gapfill=Gapfill())
     svc._set_active(kind='search', run_job_id='x', phase='starting')
-    svc._gapfill_album(10, apply=True, source='wanted-search-fallback')
+    svc._gapfill_album(10, apply=True, source='wanted-search-fallback', kind=SEARCH)
     assert svc.get_active('cleanup') is None
     assert svc.get_active('search')['phase'] == 'download job running'
 

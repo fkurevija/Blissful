@@ -5,6 +5,8 @@ from extend.config_schema import normalize_config
 from pathlib import Path
 from typing import Dict, Any
 
+from extend.state_guard import StateGuard
+
 logger = logging.getLogger(__name__)
 
 class ConfigManager:
@@ -18,6 +20,12 @@ class ConfigManager:
             config_file: Path to configuration file
         """
         self.config_file = Path(config_file)
+        # Keys whose runtime value comes from the environment and must never
+        # be written back to config.json.
+        self._env_keys: set = set()
+        # A corrupt config file is quarantined before it is ever overwritten;
+        # writes stay blocked until acknowledge() is called.
+        self._state_guard = StateGuard()
         self.config = self._load_config()
     
     def _load_config(self) -> Dict[str, Any]:
@@ -30,8 +38,8 @@ class ConfigManager:
         try:
             defaults = self._get_default_config()
             if self.config_file.exists():
-                with open(self.config_file, 'r') as f:
-                    config = json.load(f)
+                config, _quarantined = self._state_guard.load(
+                    self.config_file, defaults)
                 logger.info("Configuration loaded successfully")
                 # Merge defaults so upgrades always see newly introduced keys.
                 merged = defaults.copy()
@@ -99,6 +107,7 @@ class ConfigManager:
                     pass
             else:
                 config[config_key] = value
+            self._env_keys.add(config_key)
         return config
 
     def _get_default_config(self) -> Dict[str, Any]:
@@ -111,6 +120,7 @@ class ConfigManager:
         return {
             'lidarr_url': '',
             'lidarr_api_key': '',
+            'ca_bundle': '',
             'output_format': 'mp3',
             'quality': '320k',
             'lidarr_path_mapping': {},
@@ -205,6 +215,10 @@ class ConfigManager:
         """
         return self.config.copy()
     
+    def acknowledge_corrupt_state(self):
+        """Explicit operator acknowledgement: allow writes again."""
+        return self._state_guard.acknowledge()
+
     def save_config(self, config: Dict[str, Any]) -> bool:
         """
         Save configuration to file
@@ -215,15 +229,26 @@ class ConfigManager:
         Returns:
             True if successful
         """
+        if not self._state_guard.can_write():
+            logger.error("Refusing to write %s: corrupt config backup awaiting "
+                "explicit acknowledgement at %s",
+                self.config_file, self._state_guard.pending)
+            return False
         try:
             # Validate configuration
             validated_config = self._validate_config(config)
             
+            # Environment-sourced secrets are authoritative at runtime and
+            # must never be persisted to disk.
+            to_disk = dict(validated_config)
+            for key in self._env_keys:
+                to_disk.pop(key, None)
+            
             # Save to file
             with open(self.config_file, 'w') as f:
-                json.dump(validated_config, f, indent=2)
+                json.dump(to_disk, f, indent=2)
             
-            # Update in-memory config
+            # Update in-memory config (env values stay authoritative).
             self.config = validated_config
             
             logger.info("Configuration saved successfully")
@@ -232,6 +257,12 @@ class ConfigManager:
         except Exception as e:
             logger.error(f"Error saving configuration: {e}")
             return False
+    
+    @staticmethod
+    def _is_mask_marker(value):
+        """True when a posted value means "keep the existing secret."""
+        return isinstance(value, str) and value in (
+            "***MASKED***", "***KEEP_EXISTING***", "***")
     
     def _validate_config(self, config: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -252,13 +283,11 @@ class ConfigManager:
         
         # Handle API key with special marker to preserve existing
         if 'lidarr_api_key' in config:
-            api_key = config['lidarr_api_key']
-            if api_key == '***KEEP_EXISTING***':
-                # Keep the existing key (don't change it)
-                pass
+            if self._is_mask_marker(config['lidarr_api_key']):
+                pass  # keep the existing key (don't change it)
             else:
                 # Update with new value (even if empty string)
-                validated['lidarr_api_key'] = str(api_key)
+                validated['lidarr_api_key'] = str(config['lidarr_api_key'])
         
         if 'output_format' in config:
             format_value = str(config['output_format']).lower()
@@ -336,7 +365,10 @@ class ConfigManager:
             validated['jellyfin_url'] = str(config['jellyfin_url']).rstrip('/')
         
         if 'jellyfin_api_key' in config:
-            validated['jellyfin_api_key'] = str(config['jellyfin_api_key'])
+            if self._is_mask_marker(config['jellyfin_api_key']):
+                pass  # keep the existing key
+            else:
+                validated['jellyfin_api_key'] = str(config['jellyfin_api_key'])
         
         if 'enable_emby' in config:
             validated['enable_emby'] = bool(config['enable_emby'])
@@ -345,7 +377,10 @@ class ConfigManager:
             validated['emby_url'] = str(config['emby_url']).rstrip('/')
         
         if 'emby_api_key' in config:
-            validated['emby_api_key'] = str(config['emby_api_key'])
+            if self._is_mask_marker(config['emby_api_key']):
+                pass  # keep the existing key
+            else:
+                validated['emby_api_key'] = str(config['emby_api_key'])
         
         if 'enable_plex' in config:
             validated['enable_plex'] = bool(config['enable_plex'])
@@ -380,7 +415,7 @@ class ConfigManager:
                 if value in ('***KEEP_EXISTING***', '***MASKED***'):
                     continue
                 validated[key] = str(value)
-        for key in ('pot_provider_url', 'deno_path', 'ytdlp_config_file',
+        for key in ('ca_bundle', 'pot_provider_url', 'deno_path', 'ytdlp_config_file',
                     'acoustid_fpcalc_path', 'musicbrainz_user_agent'):
             if key in config:
                 validated[key] = str(config[key])

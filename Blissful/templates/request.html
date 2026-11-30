@@ -6,6 +6,7 @@
     <title>Music Requests - Blissful</title>
     <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ static_version }}">
+    <script>window.BlissfulApiToken = {{ api_token|default('', true)|tojson }};</script>
     <style>
         .request-container {
             max-width: 1200px;

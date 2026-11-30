@@ -6,6 +6,7 @@ Defines all Flask routes and integrates with manager classes
 from flask import request, jsonify, render_template, Response
 import logging
 
+from .auth import get_token
 from .youtube_login import YouTubeLoginService
 
 logger = logging.getLogger(__name__)
@@ -41,12 +42,12 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     @app.route('/')
     def index():
         """Serve the configuration web interface"""
-        return render_template('index.html')
+        return render_template('index.html', api_token=get_token(config_manager))
     
     @app.route('/request')
     def request_page():
         """Serve the music request page"""
-        return render_template('request.html')
+        return render_template('request.html', api_token=get_token(config_manager))
     
     # ==================== HEALTH & CONFIG ====================
     
@@ -575,9 +576,15 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         # merge it on read so a long search visibly advances in the UI.
         if active and download_manager is not None:
             try:
-                getter = getattr(download_manager, 'get_latest_download_progress',
-                                 download_manager.get_download_progress)
-                snap = getter() or {}
+                run_job_id = active.get('run_job_id') if active else None
+                getter = getattr(download_manager, 'get_download_progress', None)
+                if run_job_id and callable(getter):
+                    try:
+                        snap = getter(run_job_id) or {}
+                    except TypeError:
+                        snap = getter() or {}
+                else:
+                    snap = getter() if callable(getter) else {}
                 mapping = {
                     'status': 'download_status',
                     'source': 'download_source',

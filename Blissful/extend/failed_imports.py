@@ -22,11 +22,14 @@ Public interface::
 """
 
 import json
+import logging
 import os
 import re
 import subprocess
 import time
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 try:  # package import (normal case)
     from .naming import render_track_filename
@@ -42,6 +45,7 @@ from extend.domain import (
     record_text as _record_text,
 )
 from extend.orchestration import poll_until
+from extend.state_guard import StateGuard
 
 # Kept as aliases so existing callers keep working; the values are owned
 # by extend.domain and are no longer duplicated here.
@@ -103,6 +107,9 @@ class FailedImportsRetry:
         self.state_path = Path(state_path)
         self.host_prefix = host_prefix
         self._client = None
+        # A corrupt state file is quarantined before it is ever overwritten;
+        # writes stay blocked until acknowledge_corrupt_state() is called.
+        self._state_guard = StateGuard()
 
     # ------------------------------------------------------------------ client
     def _get_client(self):
@@ -142,16 +149,22 @@ class FailedImportsRetry:
 
     # ------------------------------------------------------------------- state
     def _load_state(self):
-        try:
-            if self.state_path.exists():
-                data = json.loads(self.state_path.read_text(encoding='utf-8'))
-                if isinstance(data, dict):
-                    return data
-        except Exception:
-            pass
+        data, _quarantined = self._state_guard.load(self.state_path, {})
+        if isinstance(data, dict):
+            return data
         return {}
 
+    def acknowledge_corrupt_state(self):
+        """Explicit operator acknowledgement: allow writes again."""
+        return self._state_guard.acknowledge()
+
     def _save_state(self, state):
+        if not self._state_guard.can_write():
+            logger.error(
+                "Refusing to write %s: corrupt state backup awaiting "
+                "explicit acknowledgement at %s",
+                self.state_path, self._state_guard.pending)
+            return False
         try:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_path.with_name(self.state_path.name + '.tmp')
@@ -161,6 +174,7 @@ class FailedImportsRetry:
             # A state write failure must not turn a successful import into an
             # exception; the report still records what happened this run.
             pass
+        return True
 
     @staticmethod
     def _album_report(aid, title='', status='', reason='', missing=0,
@@ -259,9 +273,17 @@ class FailedImportsRetry:
                 return None
         return None
 
+    def _duration_tolerance(self):
+        """Configured primary duration deviation (default 0.20)."""
+        try:
+            tolerance = float(self._config().get('max_duration_deviation', 0.20) or 0.20)
+        except (TypeError, ValueError):
+            tolerance = 0.20
+        return max(0.0, min(1.0, tolerance))
+
     @staticmethod
-    def _duration_ok(actual, expected_ms):
-        """True when actual seconds are within 10% of the expected Lidarr ms."""
+    def _duration_ok(actual, expected_ms, tolerance=0.10):
+        """True when actual seconds are within ``tolerance`` of expected ms."""
         try:
             expected = float(expected_ms or 0) / 1000.0
         except (TypeError, ValueError):
@@ -270,7 +292,7 @@ class FailedImportsRetry:
             return True  # no expectation to compare against
         if actual is None:
             return False  # an unverifiable file must never be linked
-        return abs(actual - expected) / expected <= 0.10
+        return abs(actual - expected) / expected <= tolerance
 
     @staticmethod
     def _tags_ok(tags, require_date=True):
@@ -620,8 +642,9 @@ class FailedImportsRetry:
                               if raw_duration not in (None, '') else None)
                 except (TypeError, ValueError):
                     actual = None
-                if not self._duration_ok(actual, payload_track.get('duration')):
-                    rejected.append((track_title, 'duration outside 10% tolerance'))
+                if not self._duration_ok(actual, payload_track.get('duration'),
+                                          self._duration_tolerance()):
+                    rejected.append((track_title, 'duration outside configured tolerance'))
                     self._delete_file(host_path)
                     continue
                 if not self._tags_ok(fmt.get('tags'), require_date=bool(year)):

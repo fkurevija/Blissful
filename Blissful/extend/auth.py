@@ -11,7 +11,6 @@ import logging
 import os
 
 from flask import jsonify, request
-from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -91,8 +90,6 @@ def install_auth(app, config_manager):
         if request.path in PUBLIC_PATHS:
             return None
         if not is_enabled(config_manager):
-            return None
-        if is_same_origin_request():
             return None
         if not token_is_valid(config_manager):
             logger.warning("Rejected unauthenticated request: %s %s", request.method, request.path)

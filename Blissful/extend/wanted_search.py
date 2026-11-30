@@ -243,7 +243,7 @@ class WantedSearchService:
             def progress(phase, **details):
                 # The owning run's kind is passed in explicitly: it cannot be
                 # inferred from a worker thread's context or a source string.
-                self._set_active(kind=kind or SEARCH, phase=phase,
+                self._set_active(kind=kind, phase=phase,
                                  album=album_id, **details)
 
                 if progress_hook:
@@ -302,20 +302,26 @@ class WantedSearchService:
         return False
 
     def _remove_stale_queue_records(self, client, records, report,
-                                    album_id, title):
+                                    album_id, title, kind=CLEANUP):
         """Delete stale Lidarr queue rows after import is confirmed."""
-        self._set_active(phase='removing stale queue entry',
+        self._set_active(kind=kind, phase='removing stale queue entry',
                          imported=len(report['imported']))
         for record in records:
             record_id = record.get('id')
             try:
-                client.delete_queue_item(
+                result = client.delete_queue_item(
                     record_id,
                     remove_from_client=bool(self._config().get(
                         'stale_cleanup_remove_from_client', True)),
                     blocklist=False, skip_redownload=True)
             except Exception as exc:
                 report['errors'].append(self._safe_error(exc))
+                report['kept'].append(record_id)
+                continue
+            if not result.get('success'):
+                # A failed delete is a failure, not a silent success.
+                report['errors'].append(
+                    str((result or {}).get('error', 'delete failed')))
                 report['kept'].append(record_id)
                 continue
             report['deleted'].append(record_id)
@@ -347,6 +353,10 @@ class WantedSearchService:
         kind = SEARCH
         if self._coordinator.begin(kind, phase='preparing',
                                    started_at=time.time(), apply=bool(apply)) is None:
+            # A dispatcher-retried job must not be re-queued: report busy so
+            # the claim can be reset and deferred instead.
+            if retry_job_id:
+                return self._busy_report()
             job = self.queue_requested_run(
                 kind, album_ids=album_ids, apply=bool(apply))
             return {'success': True, 'queued': True, 'already_running': False,
@@ -369,6 +379,8 @@ class WantedSearchService:
         kind = CLEANUP
         if self._coordinator.begin(kind, phase='starting',
                                    started_at=time.time(), apply=bool(apply)) is None:
+            if retry_job_id:
+                return self._busy_report()
             job = self.queue_requested_run(
                 kind, record_ids=record_ids, apply=bool(apply),
                 wait_minutes=wait_minutes)
@@ -440,13 +452,11 @@ class WantedSearchService:
     def get_last_activity(self):
         return self._coordinator.get_last_activity()
 
-    def _set_active(self, **updates):
-        kind = updates.pop('kind', None) or self._coordinator.last_kind or SEARCH
+    def _set_active(self, kind, **updates):
         return self._coordinator.update(kind, **updates)
 
-    def _finish_active(self, status, kind=None):
-        return self._coordinator.finish(
-            kind or self._coordinator.last_kind or SEARCH, status)
+    def _finish_active(self, status, kind):
+        return self._coordinator.finish(kind, status)
 
     # ------------------------------------------------------------------ client
 
@@ -1095,7 +1105,7 @@ class WantedSearchService:
                 }, dedupe_key='wanted-search-run-%s' % time.time())
                 if search_job:
                     self._run_ids_for().add(search_job['id'])
-                    self._set_active(run_job_id=search_job['id'])
+                    self._set_active(kind=SEARCH, run_job_id=search_job['id'])
 
                 if search_job:
 
@@ -1570,7 +1580,7 @@ class WantedSearchService:
 
                 if cleanup_job:
                     self._run_ids_for().add(cleanup_job['id'])
-                    self._set_active(run_job_id=cleanup_job['id'])
+                    self._set_active(kind=CLEANUP, run_job_id=cleanup_job['id'])
 
                     self.job_manager.update_job(cleanup_job['id'],
 
@@ -1624,7 +1634,7 @@ class WantedSearchService:
 
         report['scanned'] = list(stale)
 
-        self._set_active(phase='searching', scanned=len(stale))
+        self._set_active(kind=CLEANUP, phase='searching', scanned=len(stale))
 
 
 
@@ -1658,7 +1668,7 @@ class WantedSearchService:
 
                                  'kept', 'skipped', 'errors')}
 
-            self._finish_active('failed')
+            self._finish_active('failed', kind=CLEANUP)
 
             return report
 
@@ -1721,8 +1731,10 @@ class WantedSearchService:
 
                                               'already_imported': True})
 
-                    self._remove_stale_queue_records(
-                        client, records, report, album_id, title)
+                    if apply:
+                        self._remove_stale_queue_records(
+                            client, records, report, album_id, title,
+                            kind=CLEANUP)
 
                     continue
 
@@ -1781,10 +1793,9 @@ class WantedSearchService:
 
                     # failed; use Blissful's own yt-dlp bridge instead.
 
-                    self._set_active(phase='gap-filling with Blissful',
-
+                    self._set_active(kind=CLEANUP,
+                                     phase='gap-filling with Blissful',
                                      album=album_id,
-
                                      searched=len(report['searched']))
 
                     try:
@@ -1893,8 +1904,8 @@ class WantedSearchService:
 
                     })
 
-                    self._set_active(phase='waiting for import', album=album_id,
-
+                    self._set_active(kind=CLEANUP,
+                                     phase='waiting for import', album=album_id,
                                      searched=len(report['searched']))
 
 
@@ -1942,8 +1953,10 @@ class WantedSearchService:
                 })
 
 
-                self._remove_stale_queue_records(
-                    client, records, report, album_id, title)
+                if apply:
+                    self._remove_stale_queue_records(
+                        client, records, report, album_id, title,
+                        kind=CLEANUP)
 
             except Exception as exc:
 
@@ -1963,7 +1976,8 @@ class WantedSearchService:
 
                              'kept', 'skipped', 'errors')}
 
-        self._finish_active('completed' if not report['errors'] else 'completed with errors')
+        self._finish_active('completed' if not report['errors'] else 'completed with errors',
+                            kind=CLEANUP)
 
         if cleanup_job_id:
 
