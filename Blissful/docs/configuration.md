@@ -695,6 +695,12 @@ beyond a LAN/VPN, enable the token and use a reverse proxy with HTTPS.
 ## Download jobs (BLISS-11/13)
 
 `POST /api/download-album` now enqueues a job instead of blocking the request.
+When `album_id` is supplied, Blissful asks Lidarr which tracks are already imported and
+queues **only the missing ones** — a manual album download backfills gaps instead of
+re-downloading the whole album. Tracks Lidarr confirms as present are skipped and reported
+as `skipped_existing`; if the Lidarr lookup fails, the supplied track list is kept so the
+download still works. Requests without `album_id` keep their explicit track list.
+The 🎵 album-row button in the Lidarr userscript uses this path.
 Track `GET /api/jobs` and retry with `POST /api/jobs/<id>/retry`; Lidarr can also
 POST to `/api/lidarr/webhook`. Jobs persist in `config/jobs.json`, are deduped by
 album, and a single background worker drains them. Set `enable_jobs: false` in

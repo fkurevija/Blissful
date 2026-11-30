@@ -65,6 +65,7 @@ Blissful is a Flask microservice that fills missing tracks in a Lidarr library b
 - 🔄 **Lidarr Integration** - Seamlessly integrates with your existing Lidarr setup
 - 🎯 **High Quality Audio** - Configurable quality settings (up to 320kbps)
 - 🔌 **Browser Userscript** - One-click downloads directly from Lidarr's web interface
+- 🩹 **Gap-Only Album Downloads** - Manual album downloads queue only the tracks Lidarr still reports missing
 - 👥 **Request System** - Let users request artists via Jellyfin/Emby/Plex authentication
   <p align="center">
     <img src="docs/screenshots/requests.png" alt="Request System" width="280" />
@@ -165,7 +166,8 @@ The application will start on **http://localhost:7373**
 1. Go to any album page in Lidarr
 2. You'll see 🎵 icons next to missing tracks
 3. Click an icon to download that track
-4. Blissful handles the rest automatically!
+4. On an artist or wanted/missing page, click 🎵 on an album row to backfill only its missing tracks
+5. Blissful handles the rest automatically!
 
 ---
 
@@ -323,7 +325,7 @@ Content-Type: application/json
 }
 ```
 
-### Download Album
+### Download Album (missing tracks only)
 ```bash
 POST /api/download-album
 Content-Type: application/json
@@ -331,12 +333,20 @@ Content-Type: application/json
 {
   "artist": "Metallica",
   "album": "Metallica",
+  "album_id": 42,
   "tracks": [
     {"title": "Enter Sandman"},
     {"title": "Sad But True"}
   ]
 }
 ```
+
+With `album_id`, Blissful checks Lidarr's track file status and queues **only the
+tracks Lidarr still reports as missing**. Tracks Lidarr has already imported are
+skipped and counted in `skipped_existing`; nothing is queued when the album has no
+gaps. A Lidarr lookup failure falls back to the supplied list so a manual download
+still works while Lidarr is unavailable. Without `album_id`, the explicit track list
+is used unchanged.
 
 ### Health Check
 ```bash
