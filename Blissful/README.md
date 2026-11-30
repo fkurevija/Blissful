@@ -107,7 +107,7 @@ curl -s http://localhost:7373/api/health
 - 📥 **Persistent Job Queue** - Downloads tab with history, live logs, automatic retries with backoff, details and cancellation
 - ⚙️ **Concurrent Runs** - Two download workers; a wanted search and a stale cleanup can run at the same time
 - 🎯 **Per-Track Retry** - Failed tracks are listed on the Downloads tab and can be retried individually
-- ⏬ **Jump to Last** - Details-pane button scrolls straight to the newest log entry
+- ⏬ **Follow the Log** - Details open at the newest entry; scrolling up pauses following, and Jump to last resumes it
 - 📱 **Compact Toast** - On mobile, tap the job toast to shrink it to a rounded square and tap again to expand
 - 🧱 **Hardened Architecture** - One owner for run state, validated configuration, and CI-enforced tests to reduce regressions
 - 🔐 **Optional API Security** - Bearer-token auth and restricted CORS for exposing Blissful beyond a trusted LAN

@@ -18,7 +18,8 @@ being rejected. Downloads uses two workers, so their album
 jobs can be processed in parallel; each job has its own progress snapshot,
 so one run cannot erase another run's current source or download attempts.
 Failed tracks appear in the Downloads tab's Failed tracks list and can be
-retried one at a time. The details pane has a Jump to last button for long logs.
+retried one at a time. The details pane opens at the newest log entry and follows new
+entries while you stay at the bottom; scrolling up pauses following, and Jump to last resumes it.
 On mobile, tap the progress toast to shrink it to a small rounded square so it
 does not cover the log; tap the square to expand it again.
 The Details pane's track-progress bar and the job toast share one run-level
