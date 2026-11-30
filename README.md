@@ -55,17 +55,42 @@ Blissful is a Flask microservice that fills missing tracks in a Lidarr library b
 ---
 
 ## ✨ Features
+  <p align="center">
+    <img src="docs/screenshots/home.png" alt="Blissful home dashboard" width="280" />
+  </p>
+  <em>Home dashboard — request status, recent jobs, quick actions</em>
+
 
 - 🎵 **Automatic Music Downloads** - Download missing tracks from YouTube, SoundCloud, Bandcamp, and more
 - 🔄 **Lidarr Integration** - Seamlessly integrates with your existing Lidarr setup
 - 🎯 **High Quality Audio** - Configurable quality settings (up to 320kbps)
 - 🔌 **Browser Userscript** - One-click downloads directly from Lidarr's web interface
 - 👥 **Request System** - Let users request artists via Jellyfin/Emby/Plex authentication
+  <p align="center">
+    <img src="docs/screenshots/requests.png" alt="Request System" width="280" />
+  </p>
+  <em>Request artists via Jellyfin/Emby/Plex</em>
+
 - 🎛️ **Audio Processing** - Normalization, format conversion, metadata embedding
 - 🗺️ **Path Mapping** - Support for remote/Docker Lidarr instances
+  <p align="center">
+    <img src="docs/screenshots/mapping.png" alt="Path Mapping" width="280" />
+  </p>
+  <em>Map remote/Docker Lidarr paths</em>
+
 - 🔁 **Failed Import Recovery** - Retry unhealthy Lidarr imports with native duration/tag verification
 - 🔎 **Wanted Search** - Search missing albums and clean up stale torrents, dry-run by default
+  <p align="center">
+    <img src="docs/screenshots/wanted.png" alt="Wanted Search & Stale Cleanup" width="280" />
+  </p>
+  <em>Search missing albums; clean stale torrents (dry-run by default)</em>
+
 - 🔍 **Source Priorities** - Configure preferred download sources and candidates per source
+  <p align="center">
+    <img src="docs/screenshots/sources.png" alt="Download Source Priorities" width="280" />
+  </p>
+  <em>Preferred sources and per-source candidates</em>
+
 - 🏷️ **Metadata Providers** - Reorderable Spotify/Discogs/MusicBrainz and AcoustID fingerprint verification of downloads
 - 🔐 **Optional YouTube login** - Embedded browser sign-in (compose `--profile youtube-login`) with automatic cookie capture
   See `Blissful/docs/youtube-login.md` for setup and security notes.
@@ -245,6 +270,11 @@ Use path mapping to handle Lidarr running on a different machine or Docker.
 ---
 
 ## 🛠️ Technology Stack
+  <p align="center">
+    <img src="docs/screenshots/tools.png" alt="Tools — yt-dlp / FFmpeg management" width="280" />
+  </p>
+  <em>yt-dlp, FFmpeg, Deno runtime management</em>
+
 
 - **Backend:** Flask (Python)
 - **Download Engine:** yt-dlp
