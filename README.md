@@ -8,6 +8,7 @@ Blissful is a Flask microservice that fills missing tracks in a Lidarr library b
 ![Python](https://img.shields.io/badge/python-3.8+-green.svg)
 ![License](https://img.shields.io/badge/license-Unlicense-blue.svg)
 ![Docker](https://img.shields.io/badge/docker-build%20from%20source-blue?logo=docker)
+[![CI](https://github.com/fkurevija/Blissful/actions/workflows/tests.yml/badge.svg)](https://github.com/fkurevija/Blissful/actions/workflows/tests.yml)
 [![Docker Build](https://github.com/fkurevija/Blissful/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/fkurevija/Blissful/actions/workflows/docker-publish.yml)
 
 > **About this fork:** This project is a fork of [Angablade/Blissful](https://github.com/Angablade/Blissful), created to implement standing roadmap items from the upstream project and add a number of my own desired features. It is maintained independently and is not affiliated with the upstream author.
