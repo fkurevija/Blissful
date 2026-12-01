@@ -6,6 +6,8 @@ to the persistent job store and API responses.
 """
 import unittest
 import time
+import tempfile
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 import sys
 import os
@@ -21,6 +23,10 @@ from extend.download_manager import DownloadManager
 class JobProgressVisibilityTests(unittest.TestCase):
     """Test suite for job progress visibility in API responses."""
     
+    def setUp(self):
+        """Unique storage path per test to avoid cross-test pollution via config/jobs.json."""
+        self.storage_path = Path(tempfile.mkdtemp()) / 'jobs.json'
+
     def test_running_album_download_has_progress_in_api(self):
         """
         Given: An album download job is running
@@ -39,7 +45,7 @@ class JobProgressVisibilityTests(unittest.TestCase):
         album_manager_mock.download_manager = download_manager_mock
         
         # Create a real JobManager with the mock album_manager
-        jm = JobManager(config_manager=MagicMock(), album_manager=album_manager_mock)
+        jm = JobManager(config_manager=MagicMock(), album_manager=album_manager_mock, storage_path=str(self.storage_path))
         
         # Enqueue a job
         payload = {
@@ -149,7 +155,7 @@ class JobProgressVisibilityTests(unittest.TestCase):
         download_manager_mock = MagicMock()
         album_manager_mock.download_manager = download_manager_mock
         
-        jm = JobManager(config_manager=MagicMock(), album_manager=album_manager_mock)
+        jm = JobManager(config_manager=MagicMock(), album_manager=album_manager_mock, storage_path=str(self.storage_path))
         
         # Enqueue and immediately mark as succeeded
         job, _ = jm.enqueue('album', {'artist': 'A', 'album': 'B', 'tracks': []})
