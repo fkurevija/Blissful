@@ -353,14 +353,9 @@ class WantedSearchService:
         kind = SEARCH
         if self._coordinator.begin(kind, phase='preparing',
                                    started_at=time.time(), apply=bool(apply)) is None:
-            # A dispatcher-retried job must not be re-queued: report busy so
-            # the claim can be reset and deferred instead.
-            if retry_job_id:
-                return self._busy_report()
-            job = self.queue_requested_run(
-                kind, album_ids=album_ids, apply=bool(apply))
-            return {'success': True, 'queued': True, 'already_running': False,
-                    'job': job, 'active': self.get_active(kind)}
+            # Only the dispatcher may re-queue; direct API calls report busy
+            # instead of creating duplicate pending jobs.
+            return self._busy_report()
 
         try:
             return self._search_impl(album_ids=album_ids, apply=apply,
@@ -379,13 +374,9 @@ class WantedSearchService:
         kind = CLEANUP
         if self._coordinator.begin(kind, phase='starting',
                                    started_at=time.time(), apply=bool(apply)) is None:
-            if retry_job_id:
-                return self._busy_report()
-            job = self.queue_requested_run(
-                kind, record_ids=record_ids, apply=bool(apply),
-                wait_minutes=wait_minutes)
-            return {'success': True, 'queued': True, 'already_running': False,
-                    'job': job, 'active': self.get_active(kind)}
+            # Only the dispatcher may re-queue; direct API calls report busy
+            # instead of creating duplicate pending jobs.
+            return self._busy_report()
 
         try:
             return self._cleanup_impl(record_ids=record_ids, apply=apply,
