@@ -5,12 +5,12 @@ A hardened fork of Blissful that keeps Lidarr libraries full: automatic gap-fill
 Blissful is a Flask microservice that fills missing tracks in a Lidarr library by searching configurable sources (YouTube Music, SoundCloud, YouTube and Bandcamp by default; Spotify, Discogs and MusicBrainz for metadata, AcoustID for fingerprint verification) and importing them with FFmpeg processing and Lidarr-compatible naming. This fork adds what upstream lacks: a self-contained Deno + PO-token runtime that fights YouTube/YouTube Music 403s, a CI-published multi-arch image, a Wanted Search tab with a dry-run-by-default Lidarr-first cascade into Blissful gap-fill, stale-torrent cleanup driven strictly by Lidarr's Activity Queue, native failed-import recovery with duration/tag verification, and persistent job history with live logs, retries, cancellation and failure reasons. Optional bearer-token auth makes it safe to expose beyond a trusted LAN.
 
 <p align="center">
-![Version](https://img.shields.io/badge/version-1.0.0-blue.svg?style=for-the-badge)
-![Python](https://img.shields.io/badge/python-3.8+-2D7044.svg?style=for-the-badge)
-![License](https://img.shields.io/badge/license-Unlicense-blue.svg?style=for-the-badge)
-![Docker](https://img.shields.io/badge/docker-build%20from%20source-blue.svg?style=for-the-badge&logo=docker)
-[![CI](https://github.com/fkurevija/Blissful/actions/workflows/tests.yml/badge.svg)](https://github.com/fkurevija/Blissful/actions/workflows/tests.yml)
-[![Docker Build](https://github.com/fkurevija/Blissful/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/fkurevija/Blissful/actions/workflows/docker-publish.yml)
+<img src="https://img.shields.io/badge/version-1.0.0-blue.svg?style=for-the-badge" alt="Version" />
+<img src="https://img.shields.io/badge/python-3.8+-2D7044.svg?style=for-the-badge" alt="Python" />
+<img src="https://img.shields.io/badge/license-Unlicense-blue.svg?style=for-the-badge" alt="License" />
+<img src="https://img.shields.io/badge/docker-build%20from%20source-blue.svg?style=for-the-badge&logo=docker" alt="Docker" />
+<a href="https://github.com/fkurevija/Blissful/actions/workflows/tests.yml"><img src="https://github.com/fkurevija/Blissful/actions/workflows/tests.yml/badge.svg" alt="CI" /></a>
+<a href="https://github.com/fkurevija/Blissful/actions/workflows/docker-publish.yml"><img src="https://github.com/fkurevija/Blissful/actions/workflows/docker-publish.yml/badge.svg" alt="Docker Build" /></a>
 </p>
 
 > **About this fork:** This project is a fork of [Angablade/Blissful](https://github.com/Angablade/Blissful), created to implement standing roadmap items from the upstream project and add a number of my own desired features. It is maintained independently and is not affiliated with the upstream author.
