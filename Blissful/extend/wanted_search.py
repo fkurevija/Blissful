@@ -353,9 +353,15 @@ class WantedSearchService:
         kind = SEARCH
         if self._coordinator.begin(kind, phase='preparing',
                                    started_at=time.time(), apply=bool(apply)) is None:
-            # Only the dispatcher may re-queue; direct API calls report busy
-            # instead of creating duplicate pending jobs.
-            return self._busy_report()
+            # Direct API calls should not create duplicate pending jobs when
+            # one is already queued. Only the dispatcher re-queues pending
+            # jobs via retry_job_id.
+            if self._pending_job_exists(kind):
+                return self._busy_report()
+            job = self.queue_requested_run(
+                kind, album_ids=album_ids, apply=bool(apply))
+            return {'success': True, 'queued': True, 'already_running': False,
+                    'job': job, 'active': self.get_active(kind)}
 
         try:
             return self._search_impl(album_ids=album_ids, apply=apply,
@@ -374,9 +380,16 @@ class WantedSearchService:
         kind = CLEANUP
         if self._coordinator.begin(kind, phase='starting',
                                    started_at=time.time(), apply=bool(apply)) is None:
-            # Only the dispatcher may re-queue; direct API calls report busy
-            # instead of creating duplicate pending jobs.
-            return self._busy_report()
+            # Direct API calls should not create duplicate pending jobs when
+            # one is already queued. Only the dispatcher re-queues pending
+            # jobs via retry_job_id.
+            if self._pending_job_exists(kind):
+                return self._busy_report()
+            job = self.queue_requested_run(
+                kind, record_ids=record_ids, apply=bool(apply),
+                wait_minutes=wait_minutes)
+            return {'success': True, 'queued': True, 'already_running': False,
+                    'job': job, 'active': self.get_active(kind)}
 
         try:
             return self._cleanup_impl(record_ids=record_ids, apply=apply,
@@ -389,6 +402,15 @@ class WantedSearchService:
                 self._finish_active(status, kind=kind)
                 self._retry_wake.set()
             self._coordinator.release(kind)
+
+    def _pending_job_exists(self, kind):
+        """True when a pending job of this kind already exists."""
+        if self.job_manager is None:
+            return False
+        for job in self.job_manager.list_jobs(status='pending'):
+            if job.get('kind') == kind:
+                return True
+        return False
 
     def queue_requested_run(self, kind, **params):
         """Persist a requested run so the dispatcher starts it when its slot frees."""
