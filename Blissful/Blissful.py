@@ -118,6 +118,7 @@ failed_imports = FailedImportsRetry(config_manager, LidarrClient,
 wanted_search = WantedSearchService(config_manager, LidarrClient,
                                     gapfill=failed_imports,
                                     job_manager=job_manager)
+job_manager.wanted_search = wanted_search
 
 logger.info("✅ All modular managers initialized")
 
