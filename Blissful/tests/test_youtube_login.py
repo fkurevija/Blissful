@@ -47,6 +47,7 @@ def test_novnc_url_keeps_explicit_query(monkeypatch):
 
 
 def test_chrome_options_hide_automation():
+    pytest.importorskip('selenium')
     options = YouTubeLoginService._chrome_options()
     assert '--disable-blink-features=AutomationControlled' in options.arguments
     assert '--window-size=1280,900' in options.arguments

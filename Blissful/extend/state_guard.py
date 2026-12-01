@@ -37,6 +37,10 @@ class StateGuard:
             return deepcopy(default), None
         try:
             data = json.loads(path.read_text(encoding='utf-8'))
+        except FileNotFoundError:
+            # File vanished between exists() check and read — treat as missing,
+            # not corrupt. Avoids false quarantine from TOCTOU races or mocks.
+            return deepcopy(default), None
         except Exception as exc:
             stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
             backup = path.with_name('%s.%s.corrupt' % (path.name, stamp))
