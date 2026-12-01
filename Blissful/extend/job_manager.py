@@ -32,9 +32,11 @@ def _now():
 class JobManager:
     """Persist and process download requests."""
 
-    def __init__(self, config_manager, album_manager, storage_path='config/jobs.json'):
+    def __init__(self, config_manager, album_manager, storage_path='config/jobs.json',
+                 wanted_search=None):
         self.config_manager = config_manager
         self.album_manager = album_manager
+        self.wanted_search = wanted_search
         self.storage_path = Path(storage_path)
         self._lock = threading.RLock()
         self._stop = threading.Event()
@@ -42,7 +44,7 @@ class JobManager:
         self._threads = []
         # Only these kinds are executed by the built-in worker; other kinds
         # (e.g. a long-running API search) are driven by their own service.
-        self.managed_kinds = {'album'}
+        self.managed_kinds = {'album', 'cleanup'}
         # Jobs written by a previous process must never be revived or
         # deduped into a new run - each run gets a fresh job id. An exact
         # in-process marker is required here: comparing an ISO timestamp to
@@ -148,11 +150,16 @@ class JobManager:
                         1 for child in self.jobs
                         if child.get('parent_id') == job.get('id'))
                 
-                # Enrich with live progress if available (download_manager tracks in-memory)
-                if job.get('status') in ('pending', 'running'):
+                # Enrich with live progress if available (download_manager tracks in-memory).
+                # Only query progress for jobs that are actively downloading; terminal jobs
+                # already have their final progress stored in the job record (or will never
+                # have it). This avoids a race where a job becomes terminal between reading
+                # the job dict and querying progress (BLISS-XYZ).
+                current_status = item.get('status')
+                if current_status in ('pending', 'running'):
                     downloader = getattr(self.album_manager, 'download_manager', None)
                     if downloader and hasattr(downloader, 'get_download_progress'):
-                        live_progress = downloader.get_download_progress(job.get('id'))
+                        live_progress = downloader.get_download_progress(item.get('id'))
                         if live_progress:
                             item['progress'] = live_progress
                 
@@ -565,6 +572,20 @@ class JobManager:
                     on_progress=lambda **details:
                         self.update_job(job['id'], progress=self._with_download_snapshot(job['id'], details)),
                 )
+            elif job.get('kind') == 'cleanup':
+                # Stale-cleanup tracking job: trigger the cleanup via the
+                # WantedSearchService, which acquires the coordinator lock
+                # and runs _cleanup_impl inline when free, or re-queues if busy.
+                ws = getattr(self, 'wanted_search', None)
+                if ws is None:
+                    result = {'success': False, 'error': 'wanted_search not wired'}
+                else:
+                    result = ws.cleanup_stale(
+                        record_ids=payload.get('record_ids'),
+                        apply=bool(payload.get('apply', False)),
+                        wait_minutes=int(payload.get('wait_minutes', 10)),
+                        retry_job_id=job['id'],
+                    )
             else:
                 result = {'success': False, 'error': f"Unknown job type: {job.get('kind')}"}
             if result.get('cancelled'):
