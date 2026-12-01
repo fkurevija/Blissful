@@ -533,7 +533,7 @@ function renderJobDetails(job) {
     let ok = 0, bad = 0;
     log.forEach(item => {
         if (!item || typeof item !== 'object') return;
-        (item.attempts || []).forEach(a => {
+        (Array.isArray(item.attempts) ? item.attempts : []).forEach(a => {
             providers.add(providerOf(a.source));
             if ((a.status || '').toLowerCase() === 'success') ok++; else bad++;
         });
