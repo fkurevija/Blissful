@@ -353,9 +353,12 @@ class WantedSearchService:
         kind = SEARCH
         if self._coordinator.begin(kind, phase='preparing',
                                    started_at=time.time(), apply=bool(apply)) is None:
-            # Direct API calls should not create duplicate pending jobs when
-            # one is already queued. Only the dispatcher re-queues pending
-            # jobs via retry_job_id.
+            # Dispatcher retries always report busy when the lock is held:
+            # the job stays pending and will be re-dispatched.
+            if retry_job_id:
+                return self._busy_report()
+            # Direct API calls: do not create duplicate pending jobs when one
+            # is already queued. Only queue when no pending job exists.
             if self._pending_job_exists(kind):
                 return self._busy_report()
             job = self.queue_requested_run(
