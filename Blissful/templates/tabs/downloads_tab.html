@@ -39,6 +39,10 @@
 .job-status[data-status="running"] { color: #f59e0b; }
 .jobs-table .job-action { padding: 4px 6px; font-size: 12px; width: 100%; min-width: 0; }
 .jobs-table .job-actions { display: grid; grid-template-columns: repeat(3, minmax(68px, 1fr)); gap: 8px; align-items: center; }
+.job-progress-cell { width: 150px; min-width: 100px; }
+.job-progress { position: relative; height: 20px; background-color: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden; margin-bottom: 2px; }
+.job-progress-fill { height: 100%; background: linear-gradient(90deg, #10b981, #059669); transition: width 0.3s ease-out; }
+.job-progress-label { font-size: 12px; color: var(--muted-foreground); display: block; text-align: center; font-weight: 500; }
 .job-details-pane {
     position: fixed; top: 5vh; left: 50%; transform: translateX(-50%);
     width: min(720px, 92vw); height: min(80vh, 780px);

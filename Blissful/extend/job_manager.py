@@ -147,6 +147,15 @@ class JobManager:
                     item['child_count'] = sum(
                         1 for child in self.jobs
                         if child.get('parent_id') == job.get('id'))
+                
+                # Enrich with live progress if available (download_manager tracks in-memory)
+                if job.get('status') in ('pending', 'running'):
+                    downloader = getattr(self.album_manager, 'download_manager', None)
+                    if downloader and hasattr(downloader, 'get_download_progress'):
+                        live_progress = downloader.get_download_progress(job.get('id'))
+                        if live_progress:
+                            item['progress'] = live_progress
+                
                 result.append(item)
             return result
 

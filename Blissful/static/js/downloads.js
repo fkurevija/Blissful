@@ -131,12 +131,14 @@ function ensureJobsDom(list) {
     table.className = 'jobs-table';
     const head = document.createElement('thead');
     const headRow = document.createElement('tr');
-    [['status', 'Status'], ['job', 'Job'], ['source', 'Source'], ['updated', 'Updated']]
+    [['status', 'Status'], ['job', 'Job'], ['progress', ''], ['source', 'Source'], ['updated', 'Updated']]
         .forEach(([key, label]) => {
             const th = document.createElement('th');
             th.dataset.sortKey = key;
             th._baseLabel = label;
-            th.addEventListener('click', () => sortJobsBy(key));
+            if (key !== 'progress') {  // Progress column is not sortable
+                th.addEventListener('click', () => sortJobsBy(key));
+            }
             headRow.appendChild(th);
         });
     const actionHead = document.createElement('th');
@@ -220,23 +222,50 @@ function createJobRow(job) {
     const status = document.createElement('td');
     status.className = 'job-status';
     const label = document.createElement('td');
+    const progress = document.createElement('td');
+    progress.className = 'job-progress-cell';
     const source = document.createElement('td');
     const updated = document.createElement('td');
     const actions = document.createElement('td');
     actions.className = 'job-actions';
     row.appendChild(status);
     row.appendChild(label);
+    row.appendChild(progress);
     row.appendChild(source);
     row.appendChild(updated);
     row.appendChild(actions);
-    return { row: row, status: status, label: label, source: source,
-        updated: updated, actions: actions, statusKey: null };
+    return { row: row, status: status, label: label, progress: progress,
+        source: source, updated: updated, actions: actions, statusKey: null };
 }
 
 function updateJobRow(entry, job) {
     setCellText(entry.status, jobsStatusText(job));
     if (entry.status.dataset.status !== job.status) entry.status.dataset.status = job.status;
     setCellText(entry.label, jobsLabelText(job));
+    
+    // Render progress bar for running/pending jobs
+    const progress = job.progress || {};
+    const result = job.result || {};
+    const cur = progress.completed_tracks ?? progress.current_track
+        ?? result.completed_tracks ?? result.successful ?? 0;
+    const tot = progress.total_tracks ?? result.total_tracks ?? 0;
+    
+    entry.progress.innerHTML = '';
+    if (tot > 0 && (job.status === 'running' || job.status === 'pending')) {
+        const bar = document.createElement('div');
+        bar.className = 'job-progress';
+        const fill = document.createElement('div');
+        fill.className = 'job-progress-fill';
+        const shown = Math.min(Math.max(0, Number(cur) || 0), tot);
+        fill.style.width = Math.min(100, Math.round((shown / tot) * 100)) + '%';
+        bar.appendChild(fill);
+        entry.progress.appendChild(bar);
+        const label = document.createElement('span');
+        label.className = 'job-progress-label';
+        label.textContent = `${shown}/${tot}`;
+        entry.progress.appendChild(label);
+    }
+    
     setCellText(entry.source, job.source || '');
     setCellText(entry.updated,
         job.updated_at ? String(job.updated_at).replace('T', ' ').slice(0, 19) : '');
