@@ -154,6 +154,8 @@ class AlbumManager:
                     'duration': track.get('duration', 0),
                     'hasFile': track.get('hasFile', False),
                     'trackFileId': track.get('trackFileId'),
+                    'mediumNumber': track.get('mediumNumber'),
+                    'discNumber': track.get('discNumber'),
                 })
             
             logger.info(f"Fetched {len(track_list)} tracks for album {album_id}")
