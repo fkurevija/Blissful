@@ -16,6 +16,7 @@
 // @grant        GM_setValue
 // @connect      localhost
 // @connect      127.0.0.1
+// @updateURL      http://localhost:7373/userscript
 // @run-at       document-idle
 // ==/UserScript==
 

@@ -262,6 +262,20 @@ class SystemUtils:
                 f"DEFAULT_MICROSERVICE_URL = {json.dumps(server_url)}"
             )
 
+            # Replace @connect directives with the actual server host
+            parsed_server = urlparse(server_url)
+            server_host = parsed_server.netloc.split(':')[0]  # Remove port
+            script_content = script_content.replace(
+                "// @connect      localhost\n// @connect      127.0.0.1",
+                f"// @connect      {server_host}"
+            )
+
+            # Replace @updateURL so ScriptCat knows where to check for updates
+            script_content = script_content.replace(
+                "// @updateURL      http://localhost:7373/userscript",
+                f"// @updateURL      {server_url}/userscript"
+            )
+
             # Wire the optional API token into the generated userscript.
             token = os.environ.get('BLISSFUL_AUTH_TOKEN', '') or config.get('auth_token', '')
             script_content = script_content.replace(
