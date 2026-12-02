@@ -370,7 +370,7 @@ async function loadStale(preserveResult) {
 }
 
 async function runWantedSearch(mode) {
-    const apply = document.getElementById('wantedApply').checked;
+    const apply = !document.getElementById('wantedDryRun').checked;
     const album_ids = mode === 'selected' ? selectedValues('wantedList', 'albumId').filter(Boolean) : [];
     if (mode === 'selected' && !album_ids.length) {
         showNotification('Select at least one album first', 'warning');
@@ -408,7 +408,7 @@ async function runWantedSearch(mode) {
 }
 
 async function runStaleCleanup() {
-    const apply = document.getElementById('staleApply').checked;
+    const apply = !document.getElementById('staleDryRun').checked;
     const record_ids = selectedValues('staleList', 'recordId');
     beginWantedProgress(apply ? 'Cleaning stale torrents' : 'Previewing cleanup');
     try {

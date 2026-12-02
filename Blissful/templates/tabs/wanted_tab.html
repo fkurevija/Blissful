@@ -5,7 +5,7 @@
         <p class="info-text">
             Trigger searches for Lidarr's wanted items, or re-search stale torrents and remove
             them from the Activity Queue only after Lidarr has imported the replacement.
-            Manual actions are <strong>dry-run by default</strong>; tick Apply to make changes.
+            Manual actions apply by default; tick Dry run to preview without changes.
         </p>
         <div class="form-group">
             <label><input type="checkbox" id="wantedSearchEnabled"> Enable wanted search controls</label>
@@ -42,7 +42,7 @@
         </div>
         <div id="wantedList" class="wanted-list"><em>Load the list to choose albums.</em></div>
         <div class="actions">
-            <label><input type="checkbox" id="wantedApply"> Apply (start searches)</label>
+            <label><input type="checkbox" id="wantedDryRun"> Dry run</label>
             <button type="button" class="btn btn-primary" id="searchSelected">Search selected</button>
             <button type="button" class="btn btn-primary" id="searchAll">Search all missing</button>
         </div>
@@ -57,7 +57,7 @@
         </div>
         <div id="staleList" class="wanted-list"><em>Load the list to choose stale torrents.</em></div>
         <div class="actions">
-            <label><input type="checkbox" id="staleApply"> Apply (search, then delete after import)</label>
+            <label><input type="checkbox" id="staleDryRun"> Dry run</label>
             <button type="button" class="btn btn-primary" id="cleanupStale">Run cleanup</button>
         </div>
         <pre id="staleResult" class="result-box"></pre>
