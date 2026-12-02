@@ -330,6 +330,16 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             limit = 100
         return jsonify({'success': True, 'jobs': job_manager.list_jobs(limit=limit, status=status)})
 
+    @app.route('/api/jobs/<job_id>', methods=['GET'])
+    def get_job(job_id):
+        """Get a single job by ID."""
+        if not job_manager:
+            return jsonify({'success': False, 'error': 'Job queue unavailable'}), 404
+        job = job_manager.get_job(job_id)
+        if job is None:
+            return jsonify({'success': False, 'error': 'Job not found'}), 404
+        return jsonify({'success': True, 'job': job})
+
     @app.route('/api/jobs/<job_id>/retry', methods=['POST'])
     def retry_job(job_id):
         if not job_manager:
