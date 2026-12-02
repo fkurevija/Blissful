@@ -687,6 +687,25 @@ class JobManager:
                         current.pop('finished_at', None)
                     else:
                         current['finished_at'] = _now()
+                        # Trigger Lidarr rescan after successful album download
+                        if status == 'succeeded' and job.get('kind') == 'album':
+                            album_id = payload.get('album_id')
+                            if album_id:
+                                try:
+                                    ws = getattr(self, 'wanted_search', None)
+                                    if ws:
+                                        lidarr_client = ws._get_client()
+                                        if lidarr_client:
+                                            lidarr_client.rescan_album(
+                                                int(album_id))
+                                            logger.info(
+                                                "Triggered Lidarr rescan for "
+                                                "album %s after job %s",
+                                                album_id, job['id'])
+                                except Exception as e:
+                                    logger.warning(
+                                        "Failed to trigger Lidarr rescan "
+                                        "for album %s: %s", album_id, e)
                     current['updated_at'] = _now()
                     break
             self._persist()
