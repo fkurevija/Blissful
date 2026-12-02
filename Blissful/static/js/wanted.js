@@ -116,16 +116,27 @@ async function pollWantedProgress(lease) {
             const status = await fetchWantedStatus('wantedProgressStatus');
             if (!status) break;  // superseded by a newer poll on this channel
             const active = status.active;
-            if (!active && lease.sawActive) {
+            if (!active) {
                 // The run ended (or was cancelled) outside this tab. Close the
-                // sticky toast instead of polling stale progress forever.
+                // sticky toast instead of polling stale progress forever. Also
+                // finish when we never observed an active run but last_activity
+                // already reports a terminal status for this run (e.g. the search
+                // completed before this poll's first response arrived, so sawActive
+                // was never set).
                 const last = status.last_activity || {};
+                const lastStarted = last.started_at ? last.started_at * 1000 : 0;
+                const isCurrent = lastStarted >= lease.startedAt;
                 const wasCancelled = last.cancel_requested === true
                     || last.status === 'cancelled';
-                toasts.finishRun(lease,
-                    wasCancelled ? `${label} cancelled` : `${label} finished`,
-                    wasCancelled ? 'info' : 'success', true);
-                break;
+                const finished = last.status === 'completed';
+                const runEnded = lease.sawActive || (isCurrent && (finished || wasCancelled));
+                if (runEnded) {
+                    toasts.finishRun(lease,
+                        wasCancelled ? `${label} cancelled` : `${label} finished`,
+                        wasCancelled ? 'info' : 'success', true);
+                    break;
+                }
+                // No active run and no terminal state for this lease yet; keep polling.
             }
             if (active) lease.sawActive = true;
             if (active && active.kind === 'cleanup') {
