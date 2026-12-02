@@ -23,7 +23,7 @@
     'use strict';
 
     // The generator replaces this with the live server URL.
-    const DEFAULT_MICROSERVICE_URL = 'http://localhost:7373';
+        const DEFAULT_MICROSERVICE_URL = 'http://localhost:7373';
 
     console.log('[Blissful] Script starting v1.4.3...');
 
