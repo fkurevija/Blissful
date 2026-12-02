@@ -695,8 +695,9 @@
                     // Download is queued but not yet complete - show pending state
                     iconButton.innerHTML = '⏳';
                     iconButton.style.background = '#f59e0b';
-                    iconButton.style.cursor = 'pointer';
-                    iconButton.disabled = false;
+                    iconButton.style.cursor = 'wait';
+                    // Keep button disabled while job is running to prevent duplicate queues
+                    iconButton.disabled = true;
                     iconButton.title = 'Download queued';
                 } else if (result.success) {
                     iconButton.innerHTML = '✓';
