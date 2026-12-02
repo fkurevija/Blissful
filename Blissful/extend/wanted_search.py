@@ -1320,13 +1320,25 @@ class WantedSearchService:
                 grand_total_tracks += missing
                 albums_processed += 1
 
-                # Emit live progress so toast, table and details pane agree.
-                progress('building download track list',
-                         command_status=status,
-                         total_tracks=grand_total_tracks,
-                         current_tracks=grand_total_tracks,
-                         albums_processed=albums_processed,
-                         total_albums=total_albums)
+                # Emit live progress to the toast only (no job log entry per
+                # album). The job table/details pane get one final update below.
+                self._set_active(phase='building download track list',
+                                 kind='search', mode=mode,
+                                 count=len(wanted),
+                                 command_status=status,
+                                 total_tracks=grand_total_tracks,
+                                 current_tracks=grand_total_tracks,
+                                 albums_processed=albums_processed,
+                                 total_albums=total_albums)
+
+            # One job-progress update for the pre-scan phase: drives the job
+            # table/details pane and writes a single log entry.
+            job_progress(progress={'phase': 'building download track list',
+                                   'command_status': status,
+                                   'total_tracks': grand_total_tracks or 1,
+                                   'current_tracks': grand_total_tracks,
+                                   'albums_processed': albums_processed,
+                                   'total_albums': total_albums})
 
             progress('checking Lidarr results', command_status=status,
                      total_tracks=grand_total_tracks or 1)
