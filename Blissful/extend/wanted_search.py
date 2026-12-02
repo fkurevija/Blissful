@@ -1258,18 +1258,78 @@ class WantedSearchService:
 
             total_albums = len(wanted)
 
-            # Grand total missing tracks across all wanted albums, so the
-            # running progress shows cumulative current / grand total.
+            # Build the download track list: resolve each wanted album through
+            # metadata providers (first match wins) and count its missing tracks
+            # from Lidarr. This gives an accurate grand total before any gap-fill
+            # begins, and the running total is emitted live so the job toast,
+            # table and details pane all agree.
+            progress('building download track list', command_status=status)
+            logger.info('building download track list: %d albums',
+                        len(wanted))
+
+            dl_mgr = getattr(self.gapfill, 'download_manager', None)
+            provider_order = dl_mgr._metadata_order() if dl_mgr else []
+
             grand_total_tracks = 0
+            albums_processed = 0
             for item in wanted:
+                if self._cancel_for().is_set():
+                    report['cancelled'] = True
+                    break
+
                 aid = item.get('albumId')
                 if not aid:
                     continue
+
+                # Skip albums Lidarr already handled (results found)
+                if post_search_ids is not None and str(aid) not in post_search_ids:
+                    continue
+
+                # Query metadata providers in order, accept first match.
+                if dl_mgr:
+                    try:
+                        artist = item.get('artist') or ''
+                        title = item.get('title') or ''
+                        album = item.get('title') or ''
+                        orig_order = None
+                        orig_order = dl_mgr._cfg(
+                            'metadata_provider_order', None)
+                        for provider in provider_order:
+                            try:
+                                dl_mgr._config_cache['metadata_provider_order'] = [provider]
+                                refined = dl_mgr._refine_search_query(
+                                    artist, title, album)
+                                if refined:
+                                    break
+                            except Exception:
+                                continue
+                    except Exception:
+                        pass
+                    finally:
+                        try:
+                            dl_mgr._config_cache['metadata_provider_order'] = orig_order
+                        except Exception:
+                            pass
+
+                # Count missing tracks from Lidarr for this album.
                 try:
-                    grand_total_tracks += self._missing_count(
-                        client.get_album_tracks(aid) or [] or [])
+                    tracks = client.get_album_tracks(aid) or []
                 except Exception:
-                    pass
+                    tracks = []
+                missing = self._missing_count(tracks)
+                grand_total_tracks += missing
+                albums_processed += 1
+
+                # Emit live progress so toast, table and details pane agree.
+                progress('building download track list',
+                         command_status=status,
+                         total_tracks=grand_total_tracks,
+                         current_tracks=grand_total_tracks,
+                         albums_processed=albums_processed,
+                         total_albums=total_albums)
+
+            progress('checking Lidarr results', command_status=status,
+                     total_tracks=grand_total_tracks or 1)
 
             for index, item in enumerate(wanted, 1):
 
