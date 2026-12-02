@@ -696,9 +696,41 @@
                     iconButton.innerHTML = '⏳';
                     iconButton.style.background = '#f59e0b';
                     iconButton.style.cursor = 'wait';
-                    // Keep button disabled while job is running to prevent duplicate queues
                     iconButton.disabled = true;
                     iconButton.title = 'Download queued';
+                    
+                    // Poll job status to update button when download completes
+                    const jobId = result.job?.id;
+                    if (jobId) {
+                        const pollInterval = setInterval(async () => {
+                            try {
+                                const jobResult = await apiRequest(`/api/jobs/${jobId}`);
+                                const job = jobResult.job;
+                                if (!job) return;
+                                
+                                const status = job.status;
+                                if (status === 'succeeded') {
+                                    clearInterval(pollInterval);
+                                    iconButton.innerHTML = '✓';
+                                    iconButton.style.background = '#10b981';
+                                    iconButton.style.cursor = 'pointer';
+                                    iconButton.disabled = false;
+                                    iconButton.title = 'Download complete';
+                                    await updateTrackRowStatus(row, statusCell);
+                                    setTimeout(() => iconButton.remove(), 2000);
+                                } else if (status === 'failed' || status === 'cancelled') {
+                                    clearInterval(pollInterval);
+                                    iconButton.innerHTML = '✗';
+                                    iconButton.style.background = '#ef4444';
+                                    iconButton.style.cursor = 'pointer';
+                                    iconButton.disabled = false;
+                                    iconButton.title = 'Download failed';
+                                }
+                            } catch (e) {
+                                console.error('[Blissful] Error polling job status:', e);
+                            }
+                        }, 3000);
+                    }
                 } else if (result.success) {
                     iconButton.innerHTML = '✓';
                     iconButton.style.background = '#10b981';
