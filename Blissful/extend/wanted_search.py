@@ -1356,7 +1356,8 @@ class WantedSearchService:
 
                     report['success'] = False
 
-            progress('search finished', fallback=len(report['fallback']))
+            progress('search finished', fallback=len(report['fallback']),
+                     total_tracks=grand_total_tracks or 1)
 
         search_result = {'command': status, 'albums': len(wanted),
 
