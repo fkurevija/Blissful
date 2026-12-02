@@ -530,7 +530,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         )
         if wanted_search and new_job:
             wanted_search.wake_retry_dispatcher()
-        return jsonify({'success': False, 'queued': True,
+        return jsonify({'success': True, 'queued': True,
                         'message': 'Download queued',
                         'job': new_job, 'duplicate': duplicate}), 202
     
