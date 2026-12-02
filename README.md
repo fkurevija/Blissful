@@ -25,14 +25,14 @@ Blissful is a Flask microservice that fills missing tracks in a Lidarr library b
   <tr>
     <td width="50%">
       <h4>Blissful Interface Overview</h4>
-      <a href="Blissful/promo/blissful.mp4">
+      <a href="promo/blissful.mp4">
         <img src="https://img.shields.io/badge/▶️-Watch_Demo-blue?style=for-the-badge" alt="Watch Demo">
       </a>
       <p><i>Complete walkthrough of the Blissful interface and features</i></p>
     </td>
     <td width="50%">
       <h4>Lidarr Integration Demo</h4>
-      <a href="Blissful/promo/lidarr.mp4">
+      <a href="promo/lidarr.mp4">
         <img src="https://img.shields.io/badge/▶️-Watch_Demo-blue?style=for-the-badge" alt="Watch Demo">
       </a>
       <p><i>See how Blissful integrates seamlessly with Lidarr</i></p>
@@ -41,14 +41,14 @@ Blissful is a Flask microservice that fills missing tracks in a Lidarr library b
   <tr>
     <td width="50%">
       <h4>Drag & Drop Source Priority</h4>
-      <a href="Blissful/promo/draganddrop.mp4">
+      <a href="promo/draganddrop.mp4">
         <img src="https://img.shields.io/badge/▶️-Watch_Demo-blue?style=for-the-badge" alt="Watch Demo">
       </a>
       <p><i>Easily customize download source priorities</i></p>
     </td>
     <td width="50%">
       <h4>Request System</h4>
-      <img src="Blissful/promo/requestspage.png" alt="Request Page Screenshot" width="100%">
+      <img src="promo/requestspage.png" alt="Request Page Screenshot" width="100%">
       <p><i>User-friendly request page for music requests</i></p>
     </td>
   </tr>
@@ -96,7 +96,7 @@ Blissful is a Flask microservice that fills missing tracks in a Lidarr library b
 
 - 🏷️ **Metadata Providers** - Reorderable Spotify/Discogs/MusicBrainz and AcoustID fingerprint verification of downloads
 - 🔐 **Optional YouTube login** - Embedded browser sign-in (compose `--profile youtube-login`) with automatic cookie capture
-  See `Blissful/docs/youtube-login.md` for setup and security notes.
+  See `docs/youtube-login.md` for setup and security notes.
 - 🛡️ **403-Resilient Downloads** - Bundled Deno runtime and PO-token sidecar keep YouTube/YouTube Music working
 - 📥 **Persistent Job Queue** - Downloads tab with history, live logs, automatic retries with backoff, details and cancellation
 - ⚙️ **Concurrent Runs** - Two download workers; a wanted search and a stale cleanup can run at the same time
@@ -182,7 +182,6 @@ image and starts the `blissful-pot` PO-token sidecar on the same network.
 
 ```bash
 git clone https://github.com/fkurevija/Blissful.git
-cd Blissful/Blissful
 docker compose up -d --build
 ```
 
@@ -192,7 +191,6 @@ docker compose up -d --build
 # Clone this fork and use its Compose file: it builds the image from source
 # and starts the blissful-pot PO-token sidecar on the same network.
 git clone https://github.com/fkurevija/Blissful.git
-cd Blissful/Blissful
 docker compose up -d --build
 
 # View logs
@@ -230,7 +228,6 @@ Compose file.
 ```bash
 # Clone and build locally
 git clone https://github.com/fkurevija/Blissful.git
-cd Blissful
 
 # Build the image
 docker build -t blissful .
@@ -242,6 +239,37 @@ docker run -d -p 7373:7373 \
   --name blissful \
   blissful
 ```
+
+### YouTube / YouTube Music 403s — read this first
+
+YouTube and YouTube Music regularly return **HTTP 403** to a bare yt-dlp install. Fixing it needs two things:
+
+1. **A JavaScript runtime** — Deno 2.x, which yt-dlp uses to solve YouTube's JS challenges.
+2. **A PO-token provider** — the `blissful-pot` sidecar (`brainicism/bgutil-ytdlp-pot-provider`), which supplies the proof-of-origin tokens YouTube now expects.
+
+**Building from this repository fixes both automatically.** The Dockerfile bakes in Deno 2.x, `yt-dlp>=2026.10.26` and `bgutil-ytdlp-pot-provider>=2.0.2`; `yt-dlp.conf` points at `/usr/local/bin/deno` and `http://blissful-pot:4416`; and `docker-compose.yml` starts the sidecar on the **same Docker network** with no published host port. Just `docker compose up -d --build` — no manual patching, no bind-mounting a patched Python file.
+
+**Using the image published from this fork (`fkurevija/blissful:latest`)?** It already contains Deno and the PO-token plugin; just run this repo's Compose file so the `blissful-pot` sidecar is present.
+
+**Using an older image not built from this fork?** Bootstrap the runtime once into your persistent downloads directory:
+
+```bash
+docker cp scripts/setup-ytdlp-runtime.sh blissful:/tmp/setup-ytdlp-runtime.sh
+docker exec -u 0 blissful sh /tmp/setup-ytdlp-runtime.sh
+```
+
+The script is idempotent and installs Deno + the Python packages under `YT_DLP_HOME` (default `/app/downloads/pylib`) and writes a matching `yt-dlp.conf`. See [docs/getting-started.md](docs/getting-started.md) for details.
+
+**Verify it:**
+
+```bash
+curl -s http://localhost:7373/api/health
+# With the runtime update this reports:
+#   "js_runtime_available": true,
+#   "pot_provider_reachable": true
+```
+
+> ⚠️ PO tokens **reduce** 403s but do **not guarantee** they never happen. YouTube changes its defenses; keep yt-dlp updated and expect occasional failures to fall through to your other sources.
 
 ---
 
@@ -291,24 +319,50 @@ Use path mapping to handle Lidarr running on a different machine or Docker.
 ## 📁 Project Structure
 
 ```
-Blissful/
-├── Blissful.py           # Main application
-├── extend/               # Modular managers
-│   ├── config_manager.py
-│   ├── download_manager.py
-│   ├── lidarr_client.py
-│   ├── auth_manager.py
-│   └── ...
-├── templates/            # HTML templates
-│   └── tabs/            # Tab components
-├── static/              # Static assets
-│   ├── css/
-│   ├── js/
-│   └── lidarr-userscript.user.js
-├── docs/                # Documentation
-│   └── failed-imports.md  # Native Lidarr failed-import recovery
-├── downloads/           # Download directory
-└── config.json         # Configuration file
+Blissful.py           # Main application
+Dockerfile            # Self-contained image (ffmpeg, Deno, yt-dlp, PO provider)
+docker-compose.yml    # Blissful + blissful-pot sidecar on one network
+entrypoint.sh         # Fixes bind-mount ownership, drops to PUID:PGID
+requirements.txt      # yt-dlp>=2026.10.26, bgutil-ytdlp-pot-provider>=2.0.2
+scripts/
+├── setup-ytdlp-runtime.sh  # Bootstrap for older images without the runtime
+start.bat
+start.sh
+UNLICENSE
+yt-dlp.conf           # Deno + PO-token provider runtime options
+extend/               # Modular managers
+├── config_manager.py
+├── download_manager.py
+├── lidarr_client.py
+├── auth_manager.py
+└── ...
+templates/            # HTML templates
+└── tabs/            # Tab components
+static/              # Static assets
+├── css/
+├── js/
+└── lidarr-userscript.user.js
+docs/                # Documentation
+├── architecture.md
+├── architecture-refactor-plan.md
+├── configuration.md
+├── failed-imports.md
+├── getting-started.md
+├── images/ui-overview.png
+├── job-search-architecture.md
+├── README.md
+├── request-system.md
+├── troubleshooting.md
+├── wanted-search.md
+└── youtube-login.md
+downloads/           # Download directory
+promo/               # Demo videos and screenshots
+├── blissful.mp4
+├── draganddrop.mp4
+├── lidarr.mp4
+└── requestspage.png
+tests/               # Test suite
+config.json         # Configuration file (create from config.json.example)
 ```
 
 ---
