@@ -14,7 +14,8 @@
 // @grant        GM.setValue
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @connect      192.168.2.11
+// @connect      localhost
+// @connect      127.0.0.1
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -22,8 +23,7 @@
     'use strict';
 
     // The generator replaces this with the live server URL.
-    // Use Docker service name when running in container, host IP when running locally.
-    const DEFAULT_MICROSERVICE_URL = 'http://192.168.2.11:7373';
+    const DEFAULT_MICROSERVICE_URL = 'http://localhost:7373';
 
     console.log('[Blissful] Script starting v1.4.3...');
 
