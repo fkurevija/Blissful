@@ -418,7 +418,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
                         'count': len(failures)})
 
     @app.route('/api/failed-tracks/retry', methods=['POST'])
-    def retry_failed_track():
+    def retry_failed_track_from_cache():
         """Remove a track from the failure cache and re-queue it for download.
 
         Body: { "album_id": ..., "track_title": "..." }
