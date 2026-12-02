@@ -125,8 +125,22 @@ class AlbumManager:
             # Create Lidarr client
             lidarr_client = self.LidarrClient(url=lidarr_url, api_key=lidarr_api_key)
             
-            # Fetch tracks
-            tracks = lidarr_client.get_album_tracks(int(album_id))
+            # Fetch tracks. album_id may be the numeric Lidarr id or a
+            # MusicBrainz UUID (Lidarr album pages carry the MBID); the endpoint
+            # only accepts an integer, so resolve a non-numeric id first.
+            try:
+                album_id_int = int(album_id)
+            except (TypeError, ValueError):
+                album_info = self.get_album_info(album_id)
+                if not album_info or not album_info.get('success'):
+                    return album_info
+                album_id_int = album_info.get('lidarrAlbumId')
+                if not album_id_int:
+                    return {
+                        'success': False,
+                        'error': f'Album {album_id} has no numeric Lidarr id',
+                    }
+            tracks = lidarr_client.get_album_tracks(album_id_int)
             
             # BLISS-9: an empty list is a valid (successful) result, e.g. an
             # album whose tracks are all unmonitored. Only a non-list response

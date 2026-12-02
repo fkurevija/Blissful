@@ -39,6 +39,12 @@ function jobLabel(job) {
     const payload = job.payload || {};
     const artist = payload.artist || '';
     const album = payload.album || '';
+    // Single-track downloads identify the job by the track title so the job
+    // table does not list the whole album.
+    if (job.kind === 'track') {
+        const firstTrack = (payload.tracks || [])[0];
+        if (firstTrack && firstTrack.title) return firstTrack.title;
+    }
     if (artist && album) return `${artist} — ${album}`;
     if (payload.mode === 'stale-cleanup') return 'Stale torrent cleanup';
     if (payload.mode === 'all' || payload.mode === 'selected') return 'Wanted search';

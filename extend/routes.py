@@ -516,9 +516,9 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         if not job_manager:
             return jsonify({'success': False, 'error': 'Job queue unavailable'}), 404
 
-        # Enqueue as an album job so it appears in the job table and goes
-        # through the worker (retry, progress tracking, etc.) like any other
-        # Blissful download.
+        # Enqueue as a track job so a single-track download appears as a single
+        # track in the job table rather than the whole album, and goes through
+        # the worker (retry, progress tracking, etc.) like any other download.
         payload = {
             'artist': data.get('artist', ''),
             'album': data.get('album', ''),
@@ -535,7 +535,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             'expected_duration': data.get('duration'),
         }
         new_job, duplicate = job_manager.enqueue(
-            'album', payload,
+            'track', payload,
             dedupe_key='track-download:' + str(data.get('album_id') or '') + ':' + str(data.get('title'))
         )
         if wanted_search and new_job:
