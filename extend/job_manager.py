@@ -45,7 +45,7 @@ class JobManager:
         self._threads = []
         # Only these kinds are executed by the built-in worker; other kinds
         # (e.g. a long-running API search) are driven by their own service.
-        self.managed_kinds = {'album', 'cleanup'}
+        self.managed_kinds = {'album', 'track', 'cleanup'}
         # Jobs written by a previous process must never be revived or
         # deduped into a new run - each run gets a fresh job id. An exact
         # in-process marker is required here: comparing an ISO timestamp to
@@ -562,7 +562,7 @@ class JobManager:
                         artist=payload.get('artist'),
                         album_title=payload.get('album'))
         try:
-            if job.get('kind') == 'album':
+            if job.get('kind') in ('album', 'track'):
                 tracks = payload.get('pending_tracks') or payload.get('tracks', [])
                 result = self.album_manager.download_album(
                     artist=payload.get('artist', ''),
@@ -688,10 +688,26 @@ class JobManager:
                         current.pop('finished_at', None)
                     else:
                         current['finished_at'] = _now()
-                        # Trigger Lidarr rescan and manual import after successful album download
-                        if status == 'succeeded' and job.get('kind') == 'album':
+                        # Trigger Lidarr rescan and manual import after a
+                        # successful download job (either a full album or a
+                        # single track). Lidarr import commands are album-scoped,
+                        # so the import covers the album's folder even for a
+                        # single downloaded track.
+                        if status == 'succeeded' and job.get('kind') in ('album', 'track'):
                             album_id = payload.get('album_id')
+                            album_id_int = None
                             if album_id:
+                                try:
+                                    album_id_int = int(album_id)
+                                except (TypeError, ValueError):
+                                    # album_id may be a MusicBrainz UUID (album pages
+                                    # carry the MBID); resolve the numeric Lidarr id.
+                                    album_info = self.album_manager.get_album_info(album_id)
+                                    album_id_int = (
+                                        album_info.get('lidarrAlbumId')
+                                        if album_info and album_info.get('success') else None
+                                    )
+                            if album_id_int:
                                 try:
                                     ws = getattr(self, 'wanted_search', None)
                                     if ws is None:
@@ -708,7 +724,7 @@ class JobManager:
                                                 "album %s", album_id)
                                         else:
                                             # First rescan to detect new files
-                                            rescan_ok = lidarr_client.rescan_album(int(album_id))
+                                            rescan_ok = lidarr_client.rescan_album(int(album_id_int))
                                             logger.info(
                                                 "Triggered Lidarr rescan for "
                                                 "album %s after job %s: %s",
@@ -717,7 +733,7 @@ class JobManager:
                                             # bring the downloaded file into
                                             # Lidarr's library
                                             import_ok = lidarr_client.manual_import_album(
-                                                int(album_id))
+                                                int(album_id_int))
                                             logger.info(
                                                 "Triggered manual import for "
                                                 "album %s after job %s: %s",
