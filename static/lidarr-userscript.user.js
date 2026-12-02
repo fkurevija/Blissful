@@ -691,7 +691,14 @@
                     trackNumber
                 );
                 
-                if (result.success) {
+                if (result.queued) {
+                    // Download is queued but not yet complete - show pending state
+                    iconButton.innerHTML = '⏳';
+                    iconButton.style.background = '#f59e0b';
+                    iconButton.style.cursor = 'pointer';
+                    iconButton.disabled = false;
+                    iconButton.title = 'Download queued';
+                } else if (result.success) {
                     iconButton.innerHTML = '✓';
                     iconButton.style.background = '#10b981';
                     
