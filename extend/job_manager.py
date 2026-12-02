@@ -687,30 +687,40 @@ class JobManager:
                         current.pop('finished_at', None)
                     else:
                         current['finished_at'] = _now()
-                        # Trigger Lidarr rescan after successful album download
+                        # Trigger Lidarr rescan and manual import after successful album download
                         if status == 'succeeded' and job.get('kind') == 'album':
                             album_id = payload.get('album_id')
                             if album_id:
                                 try:
                                     ws = getattr(self, 'wanted_search', None)
-                                    if ws:
+                                    if ws is None:
+                                        logger.warning(
+                                            "wanted_search not set on job_manager; "
+                                            "cannot trigger Lidarr rescan/import for "
+                                            "album %s", album_id)
+                                    else:
                                         lidarr_client = ws._get_client()
-                                        if lidarr_client:
+                                        if lidarr_client is None:
+                                            logger.warning(
+                                                "Lidarr client not available; "
+                                                "cannot trigger rescan/import for "
+                                                "album %s", album_id)
+                                        else:
                                             # First rescan to detect new files
-                                            lidarr_client.rescan_album(int(album_id))
+                                            rescan_ok = lidarr_client.rescan_album(int(album_id))
                                             logger.info(
                                                 "Triggered Lidarr rescan for "
-                                                "album %s after job %s",
-                                                album_id, job['id'])
+                                                "album %s after job %s: %s",
+                                                album_id, job['id'], rescan_ok)
                                             # Then trigger manual import to
                                             # bring the downloaded file into
                                             # Lidarr's library
-                                            lidarr_client.manual_import_album(
+                                            import_ok = lidarr_client.manual_import_album(
                                                 int(album_id))
                                             logger.info(
                                                 "Triggered manual import for "
-                                                "album %s after job %s",
-                                                album_id, job['id'])
+                                                "album %s after job %s: %s",
+                                                album_id, job['id'], import_ok)
                                 except Exception as e:
                                     logger.warning(
                                         "Failed to trigger Lidarr rescan "
