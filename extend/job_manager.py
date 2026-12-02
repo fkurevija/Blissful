@@ -696,16 +696,26 @@ class JobManager:
                                     if ws:
                                         lidarr_client = ws._get_client()
                                         if lidarr_client:
-                                            lidarr_client.rescan_album(
-                                                int(album_id))
+                                            # First rescan to detect new files
+                                            lidarr_client.rescan_album(int(album_id))
                                             logger.info(
                                                 "Triggered Lidarr rescan for "
+                                                "album %s after job %s",
+                                                album_id, job['id'])
+                                            # Then trigger manual import to
+                                            # bring the downloaded file into
+                                            # Lidarr's library
+                                            lidarr_client.manual_import_album(
+                                                int(album_id))
+                                            logger.info(
+                                                "Triggered manual import for "
                                                 "album %s after job %s",
                                                 album_id, job['id'])
                                 except Exception as e:
                                     logger.warning(
                                         "Failed to trigger Lidarr rescan "
-                                        "for album %s: %s", album_id, e)
+                                        "or manual import for album %s: %s",
+                                        album_id, e)
                     current['updated_at'] = _now()
                     break
             self._persist()

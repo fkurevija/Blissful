@@ -361,10 +361,10 @@ class LidarrClient:
     def rescan_album(self, album_id: int) -> bool:
         """
         Trigger a rescan/refresh for a specific album
-        
+
         Args:
             album_id: Album ID to rescan
-            
+
         Returns:
             True if successful
         """
@@ -374,12 +374,12 @@ class LidarrClient:
             if not album:
                 logger.error(f"Album {album_id} not found")
                 return False
-            
+
             artist_id = album.get('artistId')
             if not artist_id:
                 logger.error(f"No artist ID found for album {album_id}")
                 return False
-            
+
             # Trigger artist rescan which will pick up new files
             response = requests.post(
                 f"{self.url}/api/v1/command",
@@ -390,11 +390,38 @@ class LidarrClient:
                 },
                 timeout=10
             )
-            
+
             logger.info(f"Triggered rescan for artist {artist_id} (album {album_id})")
             return response.status_code in [200, 201]
         except Exception as e:
             logger.error(f"Error rescanning album: {e}")
+            return False
+
+    def manual_import_album(self, album_id: int) -> bool:
+        """
+        Trigger a ManualImport command for a specific album to import
+        newly downloaded files into Lidarr's library.
+
+        Args:
+            album_id: Album ID to import
+
+        Returns:
+            True if successful
+        """
+        try:
+            response = requests.post(
+                f"{self.url}/api/v1/command",
+                headers=self.headers,
+                json={
+                    'name': 'ManualImport',
+                    'albumId': album_id
+                },
+                timeout=10
+            )
+            logger.info(f"Triggered manual import for album {album_id}")
+            return response.status_code in [200, 201]
+        except Exception as e:
+            logger.error(f"Error triggering manual import for album {album_id}: {e}")
             return False
     
     def get_track_files_by_album(self, album_id: int) -> List[Dict]:
