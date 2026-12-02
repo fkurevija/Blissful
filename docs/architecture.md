@@ -14,8 +14,9 @@ remove came from state duplication, not from process boundaries.
 | `extend/job_manager.py` | Persisted jobs in `jobs.json`, retries, logs | Run-level policy |
 | `extend/orchestration.py` | Pure selection/polling stages | Service state |
 | `extend/config_schema.py` | Config shape validation at load time | Secret masking (save path) |
-| `extend/wanted_search.py` | Search/cleanup pipelines | Its own run state (delegated) |
-| `extend/failed_imports.py` | Gap-fill engine | Its own terminal-status set |
+|| `extend/wanted_search.py` | Search/cleanup pipelines | Its own run state (delegated) |
+|| `extend/failed_imports.py` | Gap-fill engine | Its own terminal-status set |
+|| `extend/failed_track_cache.py` | Permanent failure cache (`config/failed_tracks.json`) | Download execution |
 
 ## One run, one owner
 
@@ -41,6 +42,31 @@ Configuration is validated on load by `extend/config_schema.py` and on save by
 unknown metadata provider or an out-of-range search depth is repaired at startup
 instead of failing during a download. The browser keeps config state in one
 store and serialises it from that store, not from DOM text.
+
+## Failure cache (permanent download failures)
+
+Tracks that exhaust all retry rounds (5 rounds / 5 attempts) are recorded in
+`config/failed_tracks.json` by `extend/failed_track_cache.py`. Once a track is
+in the cache, Blissful excludes it from future wanted searches and stale
+cleanups — it will not be re-queued for gap-fill download unless an operator
+explicitly retries it.
+
+### Failure cache API
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/api/failed-tracks` | GET | List all permanently-failed tracks |
+| `/api/failed-tracks/retry` | POST | Remove a track from the cache and re-queue it (`{album_id, track_title}`) |
+| `/api/failed-tracks/clear-all` | DELETE | Remove every track from the failure cache |
+
+### Failure cache in the job lifecycle
+
+When an album job's retry rounds are exhausted (`MAX_RETRY_ROUNDS = 5`), every
+track that still has no file is recorded in the failure cache. Subsequent
+wanted searches and stale cleanups skip those tracks: `get_album_tracks()`
+results are filtered through `failed_track_cache.is_excluded()` before the
+missing-count is computed, so permanently failed tracks never re-enter the
+gap-fill pipeline.
 
 ## Frontend
 
@@ -93,3 +119,27 @@ their result.
 9. Retries are bounded to 5 rounds / 5 attempts; a capped job is terminal and
    never requeued. The two-pass duration fallback keeps only the closest
    candidate within the looser fallback tolerance.
+10. Permanently failed tracks (all retries exhausted) are recorded in
+    `config/failed_tracks.json` and excluded from future wanted searches and
+    stale cleanups until an operator explicitly retries them.
+
+## Remaining roadmap items
+
+The following items from the original fragility-reduction plan are not yet
+implemented:
+
+- **Decompose orchestration:** Split `_search_impl()` and `_cleanup_impl()`
+  into named stages (`collect → decide → import → verify → finalize`). Extract
+  one `LidarrGateway` for pagination, command polling and queue deletion.
+- **Config as data:** One declarative descriptor per setting (id, type, secret,
+  default, serializer); drive load, save, masking from that single table.
+- **Frontend seams:** One `window.Blissful` namespace, one state store with
+  slices, keyed DOM reconciliation, one `ToastManager`, timer/request scheduler.
+- **Optional hardening:** Native ES modules, wire `tests/synthetic/mock_lidarr.py`
+  into an end-to-end test, SQLite jobs store.
+
+## Non-negotiable test gates
+
+- No function over ~80 lines in `wanted_search.py`.
+- All state assertions go through public accessors or HTTP contracts.
+- CI runs `py -3.11 -m pytest -q` plus `node --check` on every push/PR.

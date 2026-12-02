@@ -17,6 +17,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 from extend.domain import TERMINAL_STATUSES
+from extend.failed_track_cache import FailedTrackCache
 from extend.state_guard import StateGuard
 
 RETRY_BASE_SECONDS = 30.0
@@ -33,7 +34,7 @@ class JobManager:
     """Persist and process download requests."""
 
     def __init__(self, config_manager, album_manager, storage_path='config/jobs.json',
-                 wanted_search=None):
+                 wanted_search=None, failed_track_cache=None):
         self.config_manager = config_manager
         self.album_manager = album_manager
         self.wanted_search = wanted_search
@@ -55,6 +56,10 @@ class JobManager:
         # writes stay blocked until acknowledge_corrupt_state() is called.
         self._state_guard = StateGuard()
         self.jobs = self._load()
+        # Persistent cache of tracks that have exhausted all retries.
+        # Excluded from future wanted searches and stale cleanups until
+        # an operator explicitly retries them.
+        self.failed_track_cache = failed_track_cache or FailedTrackCache()
 
     # ------------------------------------------------------------------ persistence
     def _load(self):
@@ -624,6 +629,18 @@ class JobManager:
             if cap_rounds:
                 reason = ('retry round limit reached (%s): %s track(s) unresolved'
                           % (MAX_RETRY_ROUNDS, len(result['pending_tracks'])))
+                # Record permanently failed tracks so they are excluded from
+                # future wanted searches and stale cleanups until an operator
+                # explicitly retries them.
+                if self.failed_track_cache:
+                    for failure in failures:
+                        self.failed_track_cache.record_failure(
+                            album_id=payload.get('album_id'),
+                            album_title=payload.get('album', ''),
+                            track_title=failure.get('title') or '',
+                            reason=failure.get('error') or reason,
+                            attempts=len(failure.get('attempts') or []),
+                        )
         except Exception as exc:
             logger.error("Job %s failed: %s", job['id'], exc, exc_info=True)
             status, reason, result = 'failed', str(exc), None

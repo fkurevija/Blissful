@@ -406,6 +406,66 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         removed = job_manager.clear_finished()
         return jsonify({'success': True, 'removed': removed})
 
+    # ==================== FAILED TRACK CACHE ROUTES ====================
+
+    @app.route('/api/failed-tracks', methods=['GET'])
+    def list_failed_tracks():
+        """List all permanently-failed tracks excluded from future searches."""
+        if not job_manager or not job_manager.failed_track_cache:
+            return jsonify({'success': False, 'error': 'Failure cache unavailable'}), 404
+        failures = job_manager.failed_track_cache.list_failures()
+        return jsonify({'success': True, 'failures': failures,
+                        'count': len(failures)})
+
+    @app.route('/api/failed-tracks/retry', methods=['POST'])
+    def retry_failed_track():
+        """Remove a track from the failure cache and re-queue it for download.
+
+        Body: { "album_id": ..., "track_title": "..." }
+        """
+        if not job_manager or not job_manager.failed_track_cache:
+            return jsonify({'success': False, 'error': 'Failure cache unavailable'}), 404
+        data = request.json or {}
+        album_id = data.get('album_id')
+        track_title = str(data.get('track_title') or '').strip()
+        if not track_title:
+            return jsonify({'success': False, 'error': 'Missing track_title'}), 400
+        if not job_manager.failed_track_cache.clear_failure(album_id, track_title):
+            return jsonify({'success': False, 'error': 'Track not in failure cache'}), 404
+
+        # Re-queue the track as a new album job with a single track.
+        # Find the album title from the failure entry.
+        album_title = ''
+        for f in job_manager.failed_track_cache.list_failures():
+            if (str(f.get('album_id')) == str(album_id)
+                    and str(f.get('track_title')) == track_title):
+                album_title = f.get('album_title', '')
+                break
+
+        payload = {
+            'artist': data.get('artist', ''),
+            'album': album_title,
+            'album_id': album_id,
+            'tracks': [{'title': track_title}],
+            'target_path': data.get('target_path', ''),
+            'source': 'failed-track-retry',
+        }
+        new_job, duplicate = job_manager.enqueue(
+            'album', payload,
+            dedupe_key='failed-track-retry:' + str(album_id) + ':' + track_title)
+        if wanted_search and new_job:
+            wanted_search.wake_retry_dispatcher()
+        return jsonify({'success': True, 'queued': True,
+                        'job': new_job, 'duplicate': duplicate}), 202
+
+    @app.route('/api/failed-tracks/clear-all', methods=['DELETE'])
+    def clear_all_failed_tracks():
+        """Remove every track from the permanent-failure cache."""
+        if not job_manager or not job_manager.failed_track_cache:
+            return jsonify({'success': False, 'error': 'Failure cache unavailable'}), 404
+        count = job_manager.failed_track_cache.clear_all_failures()
+        return jsonify({'success': True, 'cleared': count})
+
     @app.route('/api/lidarr/webhook', methods=['POST'])
     def lidarr_webhook():
         """Accept a Lidarr webhook and enqueue the album it refers to."""

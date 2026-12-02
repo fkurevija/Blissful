@@ -62,6 +62,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 from extend.domain import CLEANUP, RUN_KINDS, SEARCH
+from extend.failed_track_cache import FailedTrackCache
 from extend.job_manager import MAX_JOB_ATTEMPTS
 from extend.run_coordinator import RunCoordinator
 from extend.orchestration import coerce_ids
@@ -192,7 +193,8 @@ class WantedSearchService:
 
                  state_path=None,  # legacy, unused
 
-                 gapfill=None, job_manager=None):
+                 gapfill=None, job_manager=None,
+                 failed_track_cache=None):
 
         self.config_manager = config_manager
 
@@ -203,6 +205,7 @@ class WantedSearchService:
         self.gapfill = gapfill
 
         self.job_manager = job_manager
+        self.failed_track_cache = failed_track_cache or FailedTrackCache()
 
         self._client = None
 
@@ -1316,6 +1319,11 @@ class WantedSearchService:
                     tracks = client.get_album_tracks(aid) or []
                 except Exception:
                     tracks = []
+                # Exclude permanently failed tracks from backfill.
+                if self.failed_track_cache:
+                    tracks = [t for t in tracks
+                              if not self.failed_track_cache.is_excluded(
+                                  aid, str(t.get('title') or ''))]
                 missing = self._missing_count(tracks)
                 grand_total_tracks += missing
                 albums_processed += 1
@@ -1803,6 +1811,11 @@ class WantedSearchService:
         grand_total_tracks = 0
         for aid in by_album:
             baseline = client.get_album_tracks(aid) or []
+            # Exclude permanently failed tracks from backfill.
+            if self.failed_track_cache:
+                baseline = [t for t in baseline
+                            if not self.failed_track_cache.is_excluded(
+                                aid, str(t.get('title') or ''))]
             missing = self._missing_count(baseline)
             baseline_cache[aid] = (baseline, missing)
             grand_total_tracks += missing

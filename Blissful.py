@@ -34,6 +34,7 @@ from extend.auth import install_auth, is_enabled
 from extend.job_manager import JobManager
 from extend.wanted_search import WantedSearchService
 from extend.failed_imports import FailedImportsRetry
+from extend.failed_track_cache import FailedTrackCache
 from extend.routes import register_routes
 
 def parse_args(argv=None):
@@ -112,12 +113,14 @@ track_manager = TrackManager(config_manager, LidarrClient, download_manager, aud
 sources_api = SourcesAPI(source_manager)
 system_utils = SystemUtils(config_manager)
 job_manager = JobManager(config_manager, album_manager,
-                          storage_path='/app/downloads/jobs.json')
+                         storage_path='/app/downloads/jobs.json')
+failed_track_cache = FailedTrackCache(storage_path='config/failed_tracks.json')
 failed_imports = FailedImportsRetry(config_manager, LidarrClient,
                                     download_manager, album_manager, job_manager)
 wanted_search = WantedSearchService(config_manager, LidarrClient,
                                     gapfill=failed_imports,
-                                    job_manager=job_manager)
+                                    job_manager=job_manager,
+                                    failed_track_cache=failed_track_cache)
 job_manager.wanted_search = wanted_search
 
 logger.info("✅ All modular managers initialized")
