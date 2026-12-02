@@ -38,11 +38,11 @@ jobs:
           echo "$RUNNER_TEMP/pyshim" >> "$GITHUB_PATH"
 
       - name: Install Python dependencies
-        run: py -3.11 -m pip install -r Blissful/requirements.txt pytest
+        run: py -3.11 -m pip install -r requirements.txt pytest
 
       - name: Check JavaScript syntax
         run: |
-          for file in Blissful/static/js/*.js; do
+          for file in static/js/*.js; do
             node --check "$file"
           done
 

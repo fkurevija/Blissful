@@ -65,8 +65,8 @@ jobs:
       - name: Build (and push outside pull requests)
         uses: docker/build-push-action@v6
         with:
-          context: ./Blissful
-          file: ./Blissful/Dockerfile
+          context: .
+          file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
