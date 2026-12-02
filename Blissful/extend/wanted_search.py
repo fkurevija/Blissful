@@ -1239,6 +1239,19 @@ class WantedSearchService:
 
             progress('checking Lidarr results', command_status=status)
 
+            # After Lidarr's search completes, re-check which albums Lidarr still
+            # considers missing. Albums that disappeared from wanted/missing were
+            # handled by Lidarr (search results found) and should not be backfilled
+            # by Blissful, even if the queue item was later removed.
+            post_search_ids = None
+            try:
+                post_search = self.get_wanted() or []
+                post_search_ids = {
+                    str(item.get('albumId')) for item in post_search if item.get('albumId')
+                }
+            except Exception:
+                post_search_ids = None
+
             progress_hook = None
 
             index = 0
@@ -1270,6 +1283,12 @@ class WantedSearchService:
 
                 if not aid:
 
+                    continue
+
+                aid_str = str(aid)
+                if post_search_ids is not None and aid_str not in post_search_ids:
+                    # Lidarr handled this album after its search (results found);
+                    # skip Blissful backfill even if the queue item was removed.
                     continue
 
                 try:
