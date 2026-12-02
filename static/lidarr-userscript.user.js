@@ -191,7 +191,11 @@
             
             const result = await apiRequest('/api/download-track', requestData);
 
-            if (result.success) {
+            if (result.queued) {
+                // Download is queued but not yet complete - show pending state
+                console.log('[Blissful] Download queued:', title);
+                showNotification(`⏳ Download queued: ${title}`, 'info');
+            } else if (result.success) {
                 console.log('[Blissful] Download successful:', title);
                 showNotification(`✓ Downloaded: ${title}`, 'success');
             } else {
