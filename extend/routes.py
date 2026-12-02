@@ -490,9 +490,10 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     
     @app.route('/api/download-track', methods=['POST'])
     def download_track():
-        """Download a track based on metadata"""
+        """Download a track based on metadata — enqueues as a job so it appears
+        in the job table like any other Blissful download."""
         data = request.json
-        
+
         # Validate required fields
         required_fields = ['artist', 'title']
         for field in required_fields:
@@ -501,23 +502,36 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
                     'success': False,
                     'error': f'Missing required field: {field}'
                 }), 400
-        
-        result = track_manager.download_track(
-            artist=data.get('artist'),
-            title=data.get('title'),
-            album=data.get('album', ''),
-            album_id=data.get('album_id'),
-            track_number=data.get('track_number', 1),
-            expected_duration=data.get('duration'),
-            disc_number=data.get('disc_number'),
-            year=data.get('year'),
-            genre=data.get('genre')
+
+        if not job_manager:
+            return jsonify({'success': False, 'error': 'Job queue unavailable'}), 404
+
+        # Enqueue as an album job so it appears in the job table and goes
+        # through the worker (retry, progress tracking, etc.) like any other
+        # Blissful download.
+        payload = {
+            'artist': data.get('artist', ''),
+            'album': data.get('album', ''),
+            'album_id': data.get('album_id'),
+            'tracks': [{
+                'title': data.get('title'),
+                'track_number': data.get('track_number', 1),
+                'disc_number': data.get('disc_number'),
+                'year': data.get('year'),
+                'genre': data.get('genre'),
+            }],
+            'target_path': data.get('target_path', ''),
+            'source': 'track-download',
+            'expected_duration': data.get('duration'),
+        }
+        new_job, duplicate = job_manager.enqueue(
+            'album', payload,
+            dedupe_key='track-download:' + str(data.get('album_id') or '') + ':' + str(data.get('title'))
         )
-        
-        if not result['success']:
-            return jsonify(result), 400
-        
-        return jsonify(result)
+        if wanted_search and new_job:
+            wanted_search.wake_retry_dispatcher()
+        return jsonify({'success': True, 'queued': True,
+                        'job': new_job, 'duplicate': duplicate}), 202
     
     # ==================== LIDARR ROUTES ====================
     
