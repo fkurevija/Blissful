@@ -309,6 +309,22 @@ Search queries always use the artist/title/album from Lidarr.
 - Providers are independent and optional: enable only the ones you have keys for.
 - `metadata_provider_order` stores the dragged order and is saved automatically.
 
+### **Metadata Tags Written to Downloaded Files**
+
+When `embed_metadata` is enabled, Blissful writes these tags to each downloaded audio file:
+
+| Tag | Source | Notes |
+|-----|--------|-------|
+| Artist | Lidarr track | Also used as album artist |
+| Title | Lidarr track | |
+| Album | Lidarr track / user input | |
+| Track number | Lidarr `trackNumber` | |
+| Disc number | Lidarr `mediumNumber` / `discNumber` | Previously missing — now extracted and tagged |
+| Year / date | Lidarr `year` / `releaseYear`, falling back to album-level `releaseDate` | Previously missing — now extracted and tagged |
+| Genre | Lidarr `genre` | Previously missing — now extracted and tagged |
+
+> **Note:** Disc number, genre, and year were previously not extracted from Lidarr track objects, so downloaded files had no disc tag and were not recognized by Lidarr as matching existing tracks. These fields are now included so Blissful-downloaded files show up correctly in Lidarr's library.
+
 ### YouTube sign-in (optional)
 
 YouTube's bot gate expects session cookies from a real signed-in browser. An
