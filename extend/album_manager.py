@@ -224,11 +224,23 @@ class AlbumManager:
             album_release_date = None
             if album_id:
                 try:
+                    # album_id may be a MusicBrainz UUID (Lidarr album pages
+                    # carry the MBID); resolve to the numeric Lidarr id first.
+                    try:
+                        album_id_int = int(album_id)
+                    except (TypeError, ValueError):
+                        album_info = self.get_album_info(album_id)
+                        album_id_int = (
+                            album_info.get('lidarrAlbumId')
+                            if album_info and album_info.get('success') else None
+                        )
+                    if not album_id_int:
+                        raise ValueError(f"Album {album_id} has no numeric Lidarr id")
                     lidarr_client = self.LidarrClient(
                         url=config.get('lidarr_url', ''),
                         api_key=config.get('lidarr_api_key', '')
                     )
-                    album_data = lidarr_client.get_album(int(album_id))
+                    album_data = lidarr_client.get_album(album_id_int)
                     if album_data:
                         album_release_date = album_data.get('releaseDate')
                 except Exception:
