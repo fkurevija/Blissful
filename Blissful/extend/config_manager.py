@@ -189,7 +189,7 @@ class ConfigManager:
             'gapfill_job_timeout_minutes': 15,
             'stale_cleanup_remove_from_client': True,
             'wanted_search_timeout_minutes': 10,
-            'lidarr_command_timeout_minutes': 10,
+            'lidarr_command_timeout_minutes': 30,
             'prefer_blissful_for_wanted': True,
             # Request system defaults
             'enable_requests': False,

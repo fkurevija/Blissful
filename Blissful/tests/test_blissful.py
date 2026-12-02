@@ -633,7 +633,7 @@ def test_config_has_wanted_search_defaults(tmp_path):
     assert cfg['gapfill_job_timeout_minutes'] == 15
     assert cfg['stale_cleanup_remove_from_client'] is True
     assert cfg['wanted_search_timeout_minutes'] == 10
-    assert cfg['lidarr_command_timeout_minutes'] == 10
+    assert cfg['lidarr_command_timeout_minutes'] == 30
     assert cfg['prefer_blissful_for_wanted'] is True
 
 
