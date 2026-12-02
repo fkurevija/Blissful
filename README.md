@@ -15,7 +15,7 @@ Blissful is a Flask microservice that fills missing tracks in a Lidarr library b
 
 > **About this fork:** This project is a fork of [Angablade/Blissful](https://github.com/Angablade/Blissful), created to implement standing roadmap items from the upstream project and add a number of my own desired features. It is maintained independently and is not affiliated with the upstream author.
 
-> **Architecture:** See [architecture.md](architecture.md) for module boundaries, run-state ownership, fragility review, and non-negotiable invariants.
+> **Architecture:** See [architecture.md](docs/architecture.md) for module boundaries, run-state ownership, fragility review, and non-negotiable invariants.
 
 ---
 
