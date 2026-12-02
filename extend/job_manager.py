@@ -569,6 +569,7 @@ class JobManager:
                     album=payload.get('album', ''),
                     tracks=tracks,
                     target_path=payload.get('target_path', ''),
+                    album_id=payload.get('album_id'),
                     total_tracks=int(job.get('progress_total') or 0) or len(tracks),
                     resume_state=payload.get('resume_state'),
                     should_cancel=lambda: (

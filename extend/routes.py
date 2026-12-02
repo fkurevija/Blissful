@@ -311,7 +311,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
                 'skipped_existing': skipped_existing,
             }), 202
         result = album_manager.download_album(**{k: payload[k] for k in
-                                                 ('artist', 'album', 'tracks', 'target_path')})
+                                                 ('artist', 'album', 'tracks', 'target_path', 'album_id')})
         result['skipped_existing'] = skipped_existing
         return jsonify(result)
 

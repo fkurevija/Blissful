@@ -177,7 +177,7 @@ class AlbumManager:
     
     def download_album(self, artist, album, tracks, target_path='',
                        should_cancel=None, retry_delay=None, on_progress=None,
-                       resume_state=None, total_tracks=None):
+                       resume_state=None, total_tracks=None, album_id=None):
         """Download every track, retrying only the failures in later rounds.
 
         A failed track never blocks the rest of the album: it is left pending
@@ -205,6 +205,21 @@ class AlbumManager:
                 'tracks': [],
             }
             config = self.config_manager.get_config()
+
+            # Fetch album-level release date from Lidarr as fallback for track year
+            album_release_date = None
+            if album_id:
+                try:
+                    lidarr_client = self.LidarrClient(
+                        url=config.get('lidarr_url', ''),
+                        api_key=config.get('lidarr_api_key', '')
+                    )
+                    album_data = lidarr_client.get_album(int(album_id))
+                    if album_data:
+                        album_release_date = album_data.get('releaseDate')
+                except Exception:
+                    logger.debug("Could not fetch album release date from Lidarr", exc_info=True)
+
             pending = list(tracks)
             completed = []
             failures = {}
@@ -289,7 +304,7 @@ class AlbumManager:
                                     album_artist=artist,
                                     title=track.get('title'),
                                     album=album,
-                                    year=self._first_value(track, 'year', 'releaseYear', 'release_year'),
+                                    year=self._first_value(track, 'year', 'releaseYear', 'release_year') or album_release_date,
                                     track_number=track.get('trackNumber'),
                                     disc=self._first_value(track, 'mediumNumber', 'discNumber', 'disc_number'),
                                     genre=track.get('genre'),
