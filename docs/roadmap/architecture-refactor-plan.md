@@ -1,12 +1,9 @@
 # Architecture review and fragility reduction plan
 
-Status: implementation in progress on branch `refactor/fragility-redesign` (see `docs/architecture.md` for the implemented shape).
+Status: implementation in progress on master. See `docs/reference/architecture.md` for the implemented shape.
 
 Scope: the Blissful Flask app in this repository (single container, single persistent
-volume, home-server scale). The six uncommitted modified files in the working tree
-(`wanted-search.md`, `job_manager.py`, `downloads.js`, `wanted.js`,
-`downloads_tab.html`, `test_blissful.py`) were treated as read-only and are out of
-scope for this plan's first commit.
+volume, home-server scale).
 
 ## Verdict
 
@@ -22,10 +19,9 @@ The application is fragile for one main reason and three reinforcing reasons:
 3. **The UI treats the DOM as state** and rebuilds it wholesale on polls, so transient
    state (expansion, focus, selection, scroll, toast lifecycle) must be manually
    reconstructed every tick.
-4. **The safety net is an illusion**: `py -3.11 -m pytest -q` reports 131 passed, but no
-   CI workflow runs tests, 9 of those tests always pass regardless of their result,
-   and most assertions target hand-rolled stubs of private methods rather than real
-   persisted state or HTTP contracts.
+4. **The safety net is an illusion**: CI now runs `py -3.11 -m pytest -q` and
+   `node --check`, but most assertions target hand-rolled stubs of private methods
+   rather than real persisted state or HTTP contracts.
 
 Evidence of the churn: `wanted_search.py` has 30 commits, most of them fixes to
 earlier fixes (`fix: cancelled ... finish cancelled, not failed`, `fix: unstick
@@ -168,37 +164,7 @@ Each phase ends with: updated docs in the same commit (per fork convention),
 `py -3.11 -m pytest -q` plus `node --check` on touched JS, and the deploy/verify loop
 when released. No phase changes the 6 currently uncommitted files.
 
-### Phase 0 — Make failures visible (1-2 days)
-
-- Add `.github/workflows/tests.yml`: `py -3.11 -m pytest -q` and `node --check` on all
-  `static/js/*.js`; run the suite 3 times to expose order/clock flakes.
-- Convert the 9 no-op tests to real assertions or delete them.
-- Add `tests/conftest.py`: shared `jobs` fixture (real `JobManager` on `tmp_path`),
-  `app_client` (real app factory), `frozen_clock`, one spec'd `FakeResponse`.
-- Replace stubs of `update_job`/`get_job` with the real manager and assert on
-  `manager.get_job()`; delete duplicated `class Config` copies in favour of `Mock(spec=...)`.
-- Unify on `extend.*` imports; add `pytest.ini` with `pythonpath = .`.
-- Add a browser smoke checklist (Search / Cancel / Retry / Delete / Details /
-  Copy logs / drag-reorder / mobile collapse) run manually before each release.
-
-**Gate:** CI red on a deliberately broken status write; no flakes across 3 runs.
-
-### Phase 1 — One owner for run state (3-5 days)
-
-- Introduce `RunState` and `RunCoordinator` in a new `extend/run_coordinator.py`; move
-  `_active_by_kind`, cancel events, job-id sets and lock handling into it.
-- Delete `_current_kind()` / `_last_kind` fallbacks; pass `kind` explicitly through
-  callbacks, derived from the owning run, never from a global.
-- Replace `set_progress_context()` thread-local with an explicit `job_id` argument.
-- Single-source terminal statuses and naming/health constants into `extend/domain.py`.
-- Make parent+child persistence one atomic store operation; cancel and retry become
-  methods on the coordinator, not ad-hoc loops in `wanted_search.py`.
-
-**Gate:** invariant tests pass — one top-level job per run, children terminal iff parent
-terminal, `finished_at` iff terminal, log entry on cancel, retry clears
-`result`/`progress`/`finished_at`/`next_attempt_at`/per-round keys.
-
-### Phase 2 — Decompose orchestration (3-5 days)
+### Phase 1 — Decompose orchestration (in progress)
 
 - Split `_search_impl()` and `_cleanup_impl()` into named stages:
   `collect → decide → import → verify → finalize`, each with a narrow input/output.
@@ -211,7 +177,7 @@ terminal, `finished_at` iff terminal, log entry on cancel, retry clears
 **Gate:** no function over ~80 lines in `wanted_search.py`; all state assertions go
 through public accessors or HTTP.
 
-### Phase 3 — Config as data (1-2 days)
+### Phase 2 — Config as data (1-2 days)
 
 - One declarative descriptor per setting (id, type, secret, default, serializer);
   drive load, save, masking and `***KEEP_EXISTING***` from that single table.
@@ -222,7 +188,7 @@ through public accessors or HTTP.
 
 **Gate:** adding a setting requires one descriptor plus docs, not edits in four JS files.
 
-### Phase 4 — Frontend seams (3-5 days)
+### Phase 3 — Frontend seams (3-5 days)
 
 - One `window.Blissful` namespace owned by a boot module, with thin global aliases so
   existing inline handlers keep working; migrate modules in dependency order behind
@@ -238,7 +204,7 @@ through public accessors or HTTP.
 **Gate:** two-viewport browser measurement, all smoke controls exercised, no duplicate
 controls after 5 minutes of polling.
 
-### Phase 5 — Optional hardening
+### Phase 4 — Optional hardening
 
 - Native ES modules (no bundler); keep `?v={{ static_version }}`.
 - Wire `tests/synthetic/mock_lidarr.py` into one end-to-end `LidarrClient` test or delete it.
@@ -261,8 +227,16 @@ controls after 5 minutes of polling.
 8. Stale candidates come only from Lidarr Activity Queue; skipping a re-download never
    skips the queue-row deletion after import is confirmed.
 
-## What was verified for this review
+## What was already implemented (removed from this plan)
 
-- Baseline: `py -3.11 -m pytest -q` → 131 passed in 31.33 s; 9 `PytestReturnNotNoneWarning`.
-- CI workflows inspected: neither runs tests (build/publish and upstream sync only).
-- No files were modified; `git status --short` still shows the same 6 pre-existing edits.
+- CI workflow runs `py -3.11 -m pytest -q` and `node --check` on every push/PR.
+- `extend/run_coordinator.py` exists as the single owner for run-scoped state
+  (`_run_locks`, `_cancel_events`, `_states`, `_last_activity`).
+- `extend/domain.py` exists as the single source of truth for status values,
+  Lidarr status normalization, and queue-health patterns.
+- The job progress total bug (70/90 vs 70/789) is fixed: `_search_impl()` now passes
+  `total_tracks=grand_total_tracks` on the `'search finished'` progress call so the
+  job table matches the toast.
+- A "building download track list" metadata pre-scan phase was added to `_search_impl()`:
+  it resolves each wanted album through metadata providers (first match wins) and emits
+  a live grand total so the toast, table, and details pane agree.
