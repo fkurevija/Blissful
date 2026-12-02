@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Blissful - Lidarr Music Downloader
 // @namespace    http://tampermonkey.net/
-// @version      1.4.3
+// @version      1.4.4
 // @description  Download missing tracks, albums, or everything from Lidarr using Blissful microservice
 // @author       Blissful
 // @match        http://localhost:8686/*
