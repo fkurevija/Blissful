@@ -210,18 +210,18 @@
             return { success: false, error: error.message };
         }
     }
-    
+
     // Update track row status after successful download
     async function updateTrackRowStatus(row, statusCell) {
         try {
             console.log('[Blissful] Updating track row status...');
-            
+
             // Remove the warning icon
             const warningIcon = statusCell.querySelector('[data-icon="triangle-exclamation"]');
             if (warningIcon) {
                 warningIcon.remove();
             }
-            
+
             // Add a checkmark icon (using Lidarr's existing icon classes)
             const checkIcon = document.createElement('span');
             checkIcon.setAttribute('class', 'Icon-icon-GFbI_');
@@ -229,21 +229,21 @@
             checkIcon.style.color = '#10b981';
             checkIcon.innerHTML = '✓';
             statusCell.appendChild(checkIcon);
-            
+
             // Update row styling to show it's no longer missing
             row.style.opacity = '0.7';
-            
+
             // Wait a bit for Lidarr to detect the file, then refresh album data
             console.log('[Blissful] Waiting for Lidarr to detect file...');
             await new Promise(resolve => setTimeout(resolve, 3000));
-            
+
             // Force refresh album info from cache
             const albumId = getAlbumIdFromUrl();
             if (albumId) {
                 console.log('[Blissful] Refreshing album info...');
                 await extractAlbumInfo(true); // Force refresh
             }
-            
+
             console.log('[Blissful] ✓ Track row updated successfully');
         } catch (error) {
             console.error('[Blissful] Error updating track row:', error);
