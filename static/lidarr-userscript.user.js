@@ -168,7 +168,7 @@
     }
 
     // Download track
-    async function downloadTrack(artist, title, album = '', albumId = null, trackNumber = 1) {
+    async function downloadTrack(artist, title, album = '', albumId = null, trackNumber = 1, year = null, genre = null, disc_number = 1) {
         console.log('[Blissful] Downloading track:', artist, '-', title, `(Track #${trackNumber})`);
         
         // Check if GM API is available
@@ -183,9 +183,12 @@
             const requestData = {
                 artist,
                 title,
-                album
+                album,
+                year: year || null,
+                genre: genre || null,
+                disc_number: disc_number || 1
             };
-            
+
             // Add optional parameters if available
             if (albumId) requestData.album_id = albumId;
             if (trackNumber) requestData.track_number = trackNumber;
@@ -267,7 +270,10 @@
             const missing = allTracks.filter(t => !t.hasFile).map(t => ({
                 title: t.title,
                 trackNumber: t.trackNumber,
-                id: t.id
+                id: t.id,
+                year: t.year || null,
+                genre: t.genre || null,
+                disc_number: t.discNumber || 1
             }));
             console.log('[Blissful] Missing tracks for album:', albumId,
                 missing.length, 'of', allTracks.length);
@@ -683,13 +689,31 @@
                 // Extract album ID and track number
                 const albumId = cachedAlbumInfo?.lidarrAlbumId;
                 const trackNumber = parseInt(trackNum) || 1;
-                
+
+                // Extract year and genre from Lidarr album page for metadata enrichment
+                const yearEl = document.querySelector('[class*="AlbumDetails-year"], [data-testid*="year"]');
+                const year = yearEl ? yearEl.textContent.replace(/[^0-9]/g, '') : null;
+                const genreEl = document.querySelector('[class*="AlbumDetails-genre"], [data-testid*="genre"]');
+                const genre = genreEl ? genreEl.textContent.trim() : null;
+
+                // Extract disc number for multi-disc albums
+                let discNumber = 1;
+                const discCell = row.querySelector('[class*="mediumNumber"], [class*="discNumber"], [class*="disc-number"], [data-testid*="medium"], [data-testid*="disc"]');
+                if (discCell) {
+                    const discText = discCell.textContent.trim();
+                    const discMatch = discText.match(/(\d+)/);
+                    if (discMatch) discNumber = parseInt(discMatch[1]);
+                }
+
                 const result = await downloadTrack(
                     albumInfo.artist,
                     title,
                     albumInfo.title,
                     albumId,
-                    trackNumber
+                    trackNumber,
+                    year,
+                    genre,
+                    discNumber
                 );
                 
                 if (result.queued) {
