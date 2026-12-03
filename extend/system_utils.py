@@ -270,16 +270,19 @@ class SystemUtils:
                 f"// @connect      {server_host}"
             )
 
-            # Replace @updateURL so ScriptCat knows where to check for updates
-            script_content = script_content.replace(
-                "// @updateURL    http://localhost:7373/userscript",
-                f"// @updateURL    {server_url}/userscript"
+            # Replace @updateURL/@downloadURL so ScriptCat can check for and
+            # download updates from the server. Use regex with captured
+            # whitespace so this works regardless of template alignment.
+            import re
+            script_content = re.sub(
+                r'(// @updateURL\s+)http://localhost:7373/userscript',
+                r'\g<1>' + server_url + '/userscript',
+                script_content
             )
-
-            # Replace @downloadURL so ScriptCat can download updates from the server
-            script_content = script_content.replace(
-                "// @downloadURL  http://localhost:7373/userscript",
-                f"// @downloadURL  {server_url}/userscript"
+            script_content = re.sub(
+                r'(// @downloadURL\s+)http://localhost:7373/userscript',
+                r'\g<1>' + server_url + '/userscript',
+                script_content
             )
 
             # Wire the optional API token into the generated userscript.
