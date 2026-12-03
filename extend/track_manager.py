@@ -286,26 +286,24 @@ class TrackManager:
                 track_num_str = str(track_number).zfill(2)
                 filename = f"{track_num_str} - {safe_title}.{output_format}"
             
-            # Construct path using forward slashes
-            target_path = f"{artist_path}/{safe_album}/{filename}"
-            
-            logger.info(f"Target path (before mapping): {target_path}")
-            
-            # Move file to target location with path mapping
-            if config.get('lidarr_path_mapping'):
-                final_path = self.download_manager.move_to_target(
-                    source_file=converted_file,
-                    target_path=target_path,
-                    path_mapping=config.get('lidarr_path_mapping')
-                )
-            else:
-                # Direct move (no path mapping) - use Path for platform compatibility
-                target = Path(target_path)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(converted_file, str(target))
-                final_path = str(target)
-                logger.info(f"Moved file to: {final_path}")
-            
+            # Get artist name for download directory (not library path).
+            # Blissful moves completed downloads to Lidarr's watched download
+            # directory (/downloads) so Lidarr can import them into the library.
+            artist_name = artist_data.get('artistName', '') or artist_data.get('name', '') or ''
+            safe_artist = self.download_manager._sanitize_filename(artist_name)
+
+            # Construct download path in Lidarr's watched download directory
+            download_path = f"/downloads/{safe_artist}/{safe_album}/{filename}"
+
+            logger.info(f"Download path (before Lidarr import): {download_path}")
+
+            # Move file to download directory — Lidarr imports from here into the library
+            target = Path(download_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(converted_file, str(target))
+            final_path = str(target)
+            logger.info(f"Moved file to download directory: {final_path}")
+
             return final_path
             
         except Exception as e:

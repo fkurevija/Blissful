@@ -345,7 +345,32 @@ class AlbumManager:
                                 )
                                 track_result['file_path'] = final_path
                             else:
-                                track_result['file_path'] = converted_file
+                                # No explicit target path — move completed download to
+                                # Lidarr's watched download directory (/downloads) so
+                                # Lidarr can import it into the library. Files left in
+                                # /app/downloads/temp are invisible to Lidarr.
+                                config = self.config_manager.get_config()
+                                artist_name = track.get('artist', artist)
+                                safe_artist = self.download_manager._sanitize_filename(artist_name)
+                                safe_album_name = self.download_manager._sanitize_filename(album)
+                                track_num = track.get('trackNumber', 1)
+                                try:
+                                    track_num = int(track_num)
+                                except (TypeError, ValueError):
+                                    track_num = 1
+                                safe_title = self.download_manager._sanitize_filename(track.get('title', 'track'))
+                                output_format = config.get('output_format', 'mp3')
+                                download_filename = f"{track_num:02d} - {safe_title}.{output_format}"
+                                download_path = f"/downloads/{safe_artist}/{safe_album_name}/{download_filename}"
+                                final_path = self.download_manager.move_to_target(
+                                    source_file=converted_file,
+                                    target_path=download_path,
+                                    path_mapping=None,
+                                )
+                                track_result['file_path'] = final_path
+                                logger.info(
+                                    "Moved completed download to Lidarr watch directory: %s", final_path
+                                )
                             track_result['success'] = True
                             results['successful'] += 1
                             results['completed_tracks'] += 1
