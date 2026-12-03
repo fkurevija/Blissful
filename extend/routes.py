@@ -766,9 +766,10 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             script_content,
             mimetype='text/javascript',
             headers={
-                'Content-Disposition': 'attachment; filename="blissful-lidarr.user.js"',
+                'Content-Disposition': 'inline; filename="blissful-lidarr.user.js"',
                 'Content-Type': 'text/javascript; charset=utf-8',
-                'Cache-Control': 'no-cache'
+                'Cache-Control': 'no-cache',
+                'Access-Control-Allow-Origin': '*'
             }
         )
         
