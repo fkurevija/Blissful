@@ -272,8 +272,8 @@ class SystemUtils:
 
             # Replace @updateURL so ScriptCat knows where to check for updates
             script_content = script_content.replace(
-                "// @updateURL      http://localhost:7373/userscript",
-                f"// @updateURL      {server_url}/userscript"
+                "// @updateURL    http://localhost:7373/userscript",
+                f"// @updateURL    {server_url}/userscript"
             )
 
             # Replace @downloadURL so ScriptCat can download updates from the server
