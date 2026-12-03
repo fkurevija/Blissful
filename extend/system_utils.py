@@ -276,6 +276,12 @@ class SystemUtils:
                 f"// @updateURL      {server_url}/userscript"
             )
 
+            # Replace @downloadURL so ScriptCat can download updates from the server
+            script_content = script_content.replace(
+                "// @downloadURL    http://localhost:7373/userscript",
+                f"// @downloadURL    {server_url}/userscript"
+            )
+
             # Wire the optional API token into the generated userscript.
             token = os.environ.get('BLISSFUL_AUTH_TOKEN', '') or config.get('auth_token', '')
             script_content = script_content.replace(
