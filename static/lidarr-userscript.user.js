@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Blissful - Lidarr Music Downloader
 // @namespace    http://tampermonkey.net/
-// @version      1.4.7
+// @version      1.4.8
 // @description  Download missing tracks, albums, or everything from Lidarr using Blissful microservice
 // @author       Blissful
 // @match        http://localhost:8686/*
@@ -16,8 +16,8 @@
 // @grant        GM_setValue
 // @connect      localhost
 // @connect      127.0.0.1
-// @updateURL      http://localhost:7373/userscript
-// @downloadURL    http://localhost:7373/userscript
+// @updateURL    http://localhost:7373/userscript
+// @downloadURL  http://localhost:7373/userscript
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -27,7 +27,7 @@
     // The generator replaces this with the live server URL.
     const DEFAULT_MICROSERVICE_URL = 'http://localhost:7373';
 
-    console.log('[Blissful] Script starting v1.4.7...');
+    console.log('[Blissful] Script starting v1.4.8...');
 
     // Compatibility layer for Greasemonkey 4 and Tampermonkey
     const GM_API = {
@@ -761,7 +761,7 @@
 
     // Initialize
     async function init() {
-        console.log('[Blissful] Initializing userscript v1.4.7');
+        console.log('[Blissful] Initializing userscript v1.4.8');
         console.log('[Blissful] Page URL:', window.location.href);
         console.log('[Blissful] DOM state:', document.readyState);
 
