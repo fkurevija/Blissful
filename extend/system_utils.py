@@ -278,8 +278,8 @@ class SystemUtils:
 
             # Replace @downloadURL so ScriptCat can download updates from the server
             script_content = script_content.replace(
-                "// @downloadURL    http://localhost:7373/userscript",
-                f"// @downloadURL    {server_url}/userscript"
+                "// @downloadURL  http://localhost:7373/userscript",
+                f"// @downloadURL  {server_url}/userscript"
             )
 
             # Wire the optional API token into the generated userscript.
