@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Blissful - Lidarr Music Downloader
 // @namespace    http://tampermonkey.net/
-// @version      1.4.6
+// @version      1.4.7
 // @description  Download missing tracks, albums, or everything from Lidarr using Blissful microservice
 // @author       Blissful
 // @match        http://localhost:8686/*
@@ -27,7 +27,7 @@
     // The generator replaces this with the live server URL.
     const DEFAULT_MICROSERVICE_URL = 'http://localhost:7373';
 
-    console.log('[Blissful] Script starting v1.4.6...');
+    console.log('[Blissful] Script starting v1.4.7...');
 
     // Compatibility layer for Greasemonkey 4 and Tampermonkey
     const GM_API = {
@@ -47,8 +47,8 @@
         // Greasemonkey 4+ (async API)
         console.log('[Blissful] Detected Greasemonkey 4+ API');
         GM_API.xmlHttpRequest = GM.xmlHttpRequest;
-        GM_API.getValue = GM.getValue || ((key, defaultValue) => Promise.resolve(defaultValue));
-        GM_API.setValue = GM.setValue || ((key, value) => Promise.resolve());
+        GM_API.getValue = GM.getValue || ((defaultValue) => Promise.resolve(defaultValue));
+        GM_API.setValue = GM.setValue || (() => Promise.resolve());
     } else {
         console.error('[Blissful] No userscript manager API detected!');
         console.error('[Blissful] Please install Tampermonkey or Greasemonkey');
@@ -152,7 +152,7 @@
                     let result;
                     try {
                         result = JSON.parse(text);
-                    } catch (e) {
+                    } catch {
                         reject(new Error(`Invalid JSON (HTTP ${response.status})`));
                         return;
                     }
@@ -308,34 +308,6 @@
         }
     }
 
-    // Create download button
-    function createButton(text, onClick) {
-        const btn = document.createElement('button');
-        btn.style.cssText = `
-            color: white;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-weight: 600;
-            margin: 10px 5px;
-            font-family: system-ui, -apple-system, sans-serif;
-            font-size: 14px;
-            transition: all 0.3s;
-        `;
-        btn.textContent = text;
-        btn.addEventListener('click', onClick);
-        btn.addEventListener('mouseenter', () => {
-            btn.style.transform = 'translateY(-2px)';
-            btn.style.boxShadow = '0 4px 12px rgba(99, 102, 241, 0.4)';
-        });
-        btn.addEventListener('mouseleave', () => {
-            btn.style.transform = 'translateY(0)';
-            btn.style.boxShadow = 'none';
-        });
-        return btn;
-    }
-
     // Cache for album info to avoid repeated API calls
     let cachedAlbumInfo = null;
     let lastAlbumId = null;
@@ -346,7 +318,7 @@
         if (url) {
             try {
                 path = new URL(url, window.location.origin).pathname;
-            } catch (error) {
+            } catch {
                 path = String(url);
             }
         }
@@ -789,7 +761,7 @@
 
     // Initialize
     async function init() {
-        console.log('[Blissful] Initializing userscript v1.4.6');
+        console.log('[Blissful] Initializing userscript v1.4.7');
         console.log('[Blissful] Page URL:', window.location.href);
         console.log('[Blissful] DOM state:', document.readyState);
 
