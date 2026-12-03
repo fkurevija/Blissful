@@ -696,6 +696,15 @@
                 const genreEl = document.querySelector('[class*="AlbumDetails-genre"], [data-testid*="genre"]');
                 const genre = genreEl ? genreEl.textContent.trim() : null;
 
+                // Extract disc number for multi-disc albums
+                let discNumber = 1;
+                const discCell = row.querySelector('[class*="mediumNumber"], [class*="discNumber"], [class*="disc-number"], [data-testid*="medium"], [data-testid*="disc"]');
+                if (discCell) {
+                    const discText = discCell.textContent.trim();
+                    const discMatch = discText.match(/(\d+)/);
+                    if (discMatch) discNumber = parseInt(discMatch[1]);
+                }
+
                 const result = await downloadTrack(
                     albumInfo.artist,
                     title,
@@ -704,7 +713,7 @@
                     trackNumber,
                     year,
                     genre,
-                    1  // disc_number: single-disc by default; multi-disc detection can be added later
+                    discNumber
                 );
                 
                 if (result.queued) {
