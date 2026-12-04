@@ -754,6 +754,27 @@ class JobManager:
                                                 "Triggered manual import for "
                                                 "album %s after job %s: %s",
                                                 album_id, job['id'], import_ok)
+                                            # Verify the import actually
+                                            # completed (Lidarr's ManualImport
+                                            # can return 200 but fail internally
+                                            # with NullReferenceException).
+                                            # Wait briefly for async command.
+                                            time.sleep(5)
+                                            tracks = lidarr_client.get_album_tracks(
+                                                int(album_id_int))
+                                            all_imported = all(
+                                                t.get('hasFile') for t in tracks
+                                            ) if tracks else False
+                                            if not all_imported:
+                                                logger.warning(
+                                                    "Manual import did not "
+                                                    "complete for album %s - "
+                                                    "not all tracks have "
+                                                    "hasFile=True. Lidarr's "
+                                                    "ManualImport may be "
+                                                    "broken (NullReferenceException "
+                                                    "in v3.1.6.5079).",
+                                                    album_id)
                                 except Exception as e:
                                     logger.warning(
                                         "Failed to trigger Lidarr rescan "
