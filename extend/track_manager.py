@@ -304,6 +304,15 @@ class TrackManager:
             final_path = str(target)
             logger.info(f"Moved file to download directory: {final_path}")
 
+            # Also place a copy in the Music library path so Lidarr's rescan
+            # can detect it. ManualImport is broken in Lidarr v3.1.6.5079
+            # (NullReferenceException), so rescan_album is the reliable path.
+            library_path = f"{artist_path}/{safe_album}/{filename}"
+            library_target = Path(library_path)
+            library_target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(target), str(library_target))
+            logger.info(f"Copied file to library path: {library_path}")
+
             return final_path
             
         except Exception as e:
