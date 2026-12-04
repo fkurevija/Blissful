@@ -42,12 +42,15 @@ services:
       # Override by editing the host copy.
       - ./yt-dlp.conf:/app/downloads/yt-dlp.conf:ro
 
-      # Published-image users: uncomment to run the bootstrap in-container.
-      # - ./scripts/setup-ytdlp-runtime.sh:/app/scripts/setup-ytdlp-runtime.sh:ro
-
       # Music library location (adjust to match your Lidarr root folder)
       # Verified deployment mount:
       - /mnt/Storage/Music:/media/Music
+
+      # Lidarr config (read-only) — enables automated import healing when
+      # Lidarr's ManualImport is broken (NullReferenceException in v3.1.6.5079).
+      # Blissful writes missing TrackFiles rows directly to Lidarr's SQLite DB
+      # so rescan/refresh can detect downloaded files.
+      - /home/fkurevija/DockerData/torrenting/lidarr:/config/lidarr:ro
 
     environment:
       - TZ=America/Toronto

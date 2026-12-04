@@ -7,7 +7,9 @@ are collapsed by a dedupe key so a failing album is not retried forever.
 
 import json
 import logging
+import os
 import random
+import sqlite3
 import threading
 import time
 import uuid
@@ -554,6 +556,142 @@ class JobManager:
                 merged[name] = snap[key]
         return merged
 
+    def heal_import(self, lidarr_client, album_id_int, payload, download_manager):
+        """Heal a failed Lidarr import by directly writing TrackFiles rows
+        to Lidarr's SQLite DB. Required because ManualImport returns HTTP 200
+        but fails internally with NullReferenceException in Lidarr v3.1.6.5079.
+
+        Requires the lidarr config directory mounted at /config/lidarr:ro.
+        After DB writes, triggers RefreshArtist via API and verifies tracks
+        have hasFile=True.
+        """
+        db_path = Path('/config/lidarr/lidarr.db')
+        if not db_path.exists():
+            logger.warning(
+                "heal_import: Lidarr config DB not found at %s", db_path)
+            return False
+
+        # Get tracks to find which ones are missing
+        try:
+            tracks = lidarr_client.get_album_tracks(int(album_id_int))
+        except Exception as e:
+            logger.warning("heal_import: failed to fetch album tracks: %s", e)
+            return False
+
+        if not tracks:
+            return False
+
+        missing = [t for t in tracks if not t.get('hasFile')]
+        if not missing:
+            return True
+
+        safe_artist = download_manager._sanitize_filename(
+            payload.get('artist', '')) if download_manager else payload.get('artist', '')
+        safe_album = download_manager._sanitize_filename(
+            payload.get('album', '')) if download_manager else payload.get('album', '')
+
+        config = None
+        try:
+            config = self.config_manager.get_config()
+        except Exception:
+            pass
+        output_format = config.get('output_format', 'mp3') if config else 'mp3'
+
+        try:
+            conn = sqlite3.connect(str(db_path))
+            cursor = conn.cursor()
+
+            cursor.execute("SELECT MAX(Id) FROM TrackFiles")
+            row = cursor.fetchone()
+            next_id = (row[0] or 0) + 1
+
+            quality_json = (
+                '{"quality": 4, "revision": {"version": 1, "real": 0, "isRepack": false}}'
+            )
+            mediainfo_json = (
+                '{"audioFormat": "MPEG Version 1 Audio, Layer 3", '
+                '"audioBitrate": 320, "audioChannels": 2, '
+                '"audioBits": 0, "audioSampleRate": 48000}'
+            )
+
+            now = datetime.now(timezone.utc).strftime(
+                '%Y-%m-%d %H:%M:%S.%f')[:-3] + 'Z'
+
+            healed = 0
+            for track in missing:
+                track_id = track.get('id')
+                track_num_str = track.get('trackNumber')
+                title = track.get('title')
+                try:
+                    track_num = int(track_num_str)
+                except (TypeError, ValueError):
+                    continue
+
+                file_name = f"{track_num:02d} - {title}.{output_format}"
+                file_path = f"/media/Music/{safe_artist}/{safe_album}/{file_name}"
+
+                if not os.path.exists(file_path):
+                    logger.warning(
+                        "heal_import: file not found: %s", file_path)
+                    continue
+
+                size = os.path.getsize(file_path)
+
+                cursor.execute(
+                    """INSERT INTO TrackFiles
+                       (Id, AlbumId, Quality, Size, SceneName, DateAdded,
+                        ReleaseGroup, MediaInfo, Modified, Path, OriginalFilePath, IndexerFlags)
+                       VALUES (?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, NULL, 0)""",
+                    (next_id, int(album_id_int), quality_json, size, now,
+                     mediainfo_json, now, file_path))
+
+                cursor.execute(
+                    "UPDATE Tracks SET TrackFileId = ? WHERE Id = ?",
+                    (next_id, track_id))
+
+                logger.info(
+                    "heal_import: track %s (%s) -> TrackFiles Id %d",
+                    track_num, title, next_id)
+                next_id += 1
+                healed += 1
+
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.error("heal_import: SQLite write failed: %s", e)
+            return False
+
+        if healed > 0:
+            # Trigger RefreshArtist so Lidarr re-reads the DB state
+            try:
+                lidarr_client.rescan_album(int(album_id_int))
+            except Exception as e:
+                logger.warning(
+                    "heal_import: RefreshArtist trigger failed: %s", e)
+
+            # Verify import succeeded
+            time.sleep(3)
+            try:
+                tracks2 = lidarr_client.get_album_tracks(int(album_id_int))
+                all_imported = all(
+                    t.get('hasFile') for t in tracks2
+                ) if tracks2 else False
+                if all_imported:
+                    logger.info(
+                        "heal_import: album %s fully imported (%d tracks healed)",
+                        album_id_int, healed)
+                    return True
+                else:
+                    logger.warning(
+                        "heal_import: album %s not fully imported after DB write; "
+                        "a Lidarr restart may be needed", album_id_int)
+                    return False
+            except Exception as e:
+                logger.warning("heal_import: verification failed: %s", e)
+                return healed > 0
+
+        return False
+
     def _process(self, job):
         payload = job.get('payload', {})
         cap_rounds = False
@@ -766,15 +904,33 @@ class JobManager:
                                                 t.get('hasFile') for t in tracks
                                             ) if tracks else False
                                             if not all_imported:
-                                                logger.warning(
-                                                    "Manual import did not "
-                                                    "complete for album %s - "
-                                                    "not all tracks have "
-                                                    "hasFile=True. Lidarr's "
-                                                    "ManualImport may be "
-                                                    "broken (NullReferenceException "
-                                                    "in v3.1.6.5079).",
-                                                    album_id)
+                                                # Automated workaround for Lidarr's
+                                                # broken ManualImport (NRE in v3.1.6.5079):
+                                                # write missing TrackFiles rows directly
+                                                # to Lidarr's SQLite DB.
+                                                healed = self.heal_import(
+                                                    lidarr_client,
+                                                    int(album_id_int),
+                                                    payload,
+                                                    download_manager)
+                                                if healed:
+                                                    logger.info(
+                                                        "heal_import: healed "
+                                                        "import for album %s "
+                                                        "after job %s",
+                                                        album_id, job['id'])
+                                                else:
+                                                    logger.warning(
+                                                        "Manual import did not "
+                                                        "complete for album %s - "
+                                                        "not all tracks have "
+                                                        "hasFile=True. Lidarr's "
+                                                        "ManualImport may be "
+                                                        "broken (NullReferenceException "
+                                                        "in v3.1.6.5079) and "
+                                                        "heal_import did not "
+                                                        "succeed.",
+                                                        album_id)
                                 except Exception as e:
                                     logger.warning(
                                         "Failed to trigger Lidarr rescan "
