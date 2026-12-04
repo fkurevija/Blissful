@@ -202,11 +202,14 @@ class SharedRateLimiter:
         interval = self.interval_for(service)
 
         if self._use_flock:
-            while True:
-                wait = self._reserve_slot_locked(key, interval)
-                if wait is None:
-                    return
-                time.sleep(min(wait, 1.0))
+            # Reserve a slot (possibly in the future) and sleep until it. Do NOT
+            # re-reserve in a loop: writing a future timestamp and looping would
+            # keep pushing it ahead, so the wait never elapses and this spins
+            # forever. Single wait, matching the in-process fallback below.
+            wait = self._reserve_slot_locked(key, interval)
+            if wait is not None:
+                time.sleep(wait)
+            return
         else:
             now = time.monotonic()
             last = self._in_process_fallback.get(key, 0.0)
