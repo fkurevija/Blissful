@@ -478,10 +478,14 @@ class AlbumManager:
                                 logger.info(
                                     "Moved completed download to Lidarr watch directory: %s", final_path
                                 )
-                                # Also copy to Music library path so Lidarr's
-                                # rescan_album can detect it. ManualImport is
-                                # broken in Lidarr v3.1.6.5079, so rescan is
-                                # the reliable import path.
+                                # WORKAROUND for Lidarr's broken ManualImport: copy the
+                                # completed download to the Music library path so
+                                # rescan_album can detect it (ManualImport is broken in
+                                # Lidarr v3.1.6.5079, so rescan is the reliable import
+                                # path).
+                                # ROADMAP: remove this /media/Music copy (and the matching
+                                # job_manager.heal_import import) and go back to triggering
+                                # ManualImport once Lidarr fixes the ManualImport bug.
                                 library_path = f"/media/Music/{safe_artist}/{safe_album_name}/{download_filename}"
                                 library_target = Path(library_path)
                                 library_target.parent.mkdir(parents=True, exist_ok=True)

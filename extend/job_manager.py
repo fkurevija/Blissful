@@ -628,6 +628,10 @@ class JobManager:
                     continue
 
                 file_name = f"{track_num:02d} - {title}.{output_format}"
+                # HEAL WORKAROUND: import from /media/Music (the copy album_manager makes)
+                # into Lidarr's TrackFiles because ManualImport is broken.
+                # ROADMAP: remove this (and the album_manager /media/Music copy)
+                # and go back to triggering ManualImport once Lidarr fixes the bug.
                 file_path = f"/media/Music/{safe_artist}/{safe_album}/{file_name}"
 
                 if not os.path.exists(file_path):
