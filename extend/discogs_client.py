@@ -15,12 +15,14 @@ from typing import Any, Dict, Optional
 
 import requests
 
+from extend.shared_rate_limiter import SharedRateLimiter
+
 logger = logging.getLogger(__name__)
 
 _SEARCH_URL = 'https://api.discogs.com/database/search'
 _TIMEOUT = 10
 _USER_AGENT = 'Blissful/1.0 (+https://github.com/fkurevija/Blissful)'
-_MIN_INTERVAL = 1.0  # Discogs allows 60 req/min; stay well under it.
+_DG_SERVICE = 'api.discogs.com'
 
 
 class DiscogsClient:
@@ -28,7 +30,7 @@ class DiscogsClient:
 
     def __init__(self, config_manager: Any = None):
         self.config_manager = config_manager
-        self._last_request_at = 0.0
+        self._rate_limiter = SharedRateLimiter()
 
     # ------------------------------------------------------------------
     # Configuration helpers
@@ -69,11 +71,10 @@ class DiscogsClient:
         token, key, secret = self._credentials()
         return bool(token or (key and secret))
 
+    # Backward-compatible: tests monkeypatch _throttle. Delegate to the shared
+    # rate limiter so both paths serialize against the same state file.
     def _throttle(self) -> None:
-        wait = _MIN_INTERVAL - (time.monotonic() - self._last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_request_at = time.monotonic()
+        self._rate_limiter.acquire(_DG_SERVICE)
 
     # ------------------------------------------------------------------
     # Public API
@@ -102,7 +103,7 @@ class DiscogsClient:
         else:
             headers['Authorization'] = 'Discogs key=%s, secret=%s' % (key, secret)
 
-        self._throttle()
+        self._rate_limiter.acquire(_DG_SERVICE)
         try:
             response = requests.get(
                 _SEARCH_URL, params=params, headers=headers, timeout=_TIMEOUT)
@@ -110,8 +111,10 @@ class DiscogsClient:
             logger.debug('Discogs search failed: %s', type(exc).__name__)
             return None
         if response.status_code == 429:
+            self._rate_limiter.record_backoff(_DG_SERVICE, 60)
             logger.warning('Discogs rate limited; skipping metadata lookup')
             return None
+        self._rate_limiter.record_request(_DG_SERVICE)
         if response.status_code != 200:
             logger.warning('Discogs search failed (HTTP %s)', response.status_code)
             return None
