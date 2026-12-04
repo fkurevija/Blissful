@@ -5,6 +5,7 @@ never returned as download targets. Network failures degrade to None/[].
 """
 
 import logging
+import os
 import re
 from html.parser import HTMLParser
 from urllib.parse import quote_plus, urljoin, urlsplit, urlunsplit
@@ -43,6 +44,15 @@ class _LinkParser(HTMLParser):
 class BandcampResolver:
     """Resolve a Bandcamp query to a concrete track or album URL."""
 
+    _DEFAULT_USER_AGENT = 'Mozilla/5.0 (compatible; Blissful/1.0)'
+
+    def _user_agent(self) -> str:
+        """Return the Bandcamp User-Agent from env, or a placeholder default."""
+        env_value = os.environ.get('BANDCAMP_USER_AGENT')
+        if env_value and str(env_value).strip():
+            return str(env_value).strip()
+        return self._DEFAULT_USER_AGENT
+
     def search(self, query: str) -> list:
         """Return plausible Bandcamp track/album URLs for ``query``."""
         if query is None or not str(query).strip():
@@ -52,7 +62,7 @@ class BandcampResolver:
         url = _SEARCH_URL.format(query=quote_plus(query))
         try:
             response = requests.get(
-                url, headers={'User-Agent': _USER_AGENT}, timeout=_TIMEOUT)
+                url, headers={'User-Agent': self._user_agent()}, timeout=_TIMEOUT)
             if response.status_code != 200:
                 logger.debug('Bandcamp search returned HTTP %s', response.status_code)
                 return []
