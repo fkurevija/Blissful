@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 
 _SEARCH_URL = 'https://bandcamp.com/search?q={query}'
 _TIMEOUT = 10
-_USER_AGENT = 'Mozilla/5.0 (compatible; Blissful/1.0)'
 # Matches https://artist.bandcamp.com/track/slug or /album/slug (incl. www and
 # protocol-relative forms after urljoin). Never matches /search pages.
 _TRACK_RE = re.compile(

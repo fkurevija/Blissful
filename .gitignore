@@ -422,3 +422,4 @@ docker-compose.override.yml
 # Environment variables
 .env
 .env.local
+/config
