@@ -165,7 +165,7 @@ class AlbumManager:
             for track in tracks:
                 track_list.append({
                     'id': track.get('id'),
-                    'trackNumber': track.get('trackNumber'),
+                    'trackNumber': track.get('trackNumber') or track.get('track_number'),
                     'title': track.get('title'),
                     'duration': track.get('duration', 0),
                     'hasFile': track.get('hasFile', False),
@@ -333,7 +333,7 @@ class AlbumManager:
                                     title=track.get('title'),
                                     album=album,
                                     year=self._first_value(track, 'year', 'releaseYear', 'release_year') or album_release_date,
-                                    track_number=track.get('trackNumber'),
+                                    track_number=track.get('trackNumber') or track.get('track_number'),
                                     disc=self._first_value(track, 'mediumNumber', 'discNumber', 'disc_number'),
                                     genre=track.get('genre'),
                                     thumbnail_path=thumbnail,
@@ -355,7 +355,7 @@ class AlbumManager:
                                 artist_name = track.get('artist', artist)
                                 safe_artist = self.download_manager._sanitize_filename(artist_name)
                                 safe_album_name = self.download_manager._sanitize_filename(album)
-                                track_num = track.get('trackNumber', 1)
+                                track_num = track.get('trackNumber') or track.get('track_number') or 1
                                 try:
                                     track_num = int(track_num)
                                 except (TypeError, ValueError):
