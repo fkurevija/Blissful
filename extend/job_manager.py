@@ -729,11 +729,27 @@ class JobManager:
                                                 "Triggered Lidarr rescan for "
                                                 "album %s after job %s: %s",
                                                 album_id, job['id'], rescan_ok)
+                                            # Compute download folder path so
+                                            # Lidarr knows where to find the
+                                            # completed download for import.
+                                            download_manager = getattr(
+                                                self.album_manager, 'download_manager', None
+                                            )
+                                            download_folder = None
+                                            if download_manager:
+                                                safe_artist = download_manager._sanitize_filename(
+                                                    payload.get('artist', ''))
+                                                safe_album = download_manager._sanitize_filename(
+                                                    payload.get('album', ''))
+                                                download_folder = (
+                                                    f"/downloads/{safe_artist}/{safe_album}/"
+                                                )
                                             # Then trigger manual import to
                                             # bring the downloaded file into
                                             # Lidarr's library
                                             import_ok = lidarr_client.manual_import_album(
-                                                int(album_id_int))
+                                                int(album_id_int),
+                                                folder=download_folder)
                                             logger.info(
                                                 "Triggered manual import for "
                                                 "album %s after job %s: %s",
