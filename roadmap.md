@@ -25,7 +25,7 @@ show `hasFile=True`, the import is considered healed.
 Blissful container:
 
 ```yaml
-- /home/fkurevija/DockerData/torrenting/lidarr:/config/lidarr:ro
+- /path/to/lidarr/config:/config/lidarr:ro
 ```
 
 **Roadmap item:** Replace `heal_import` with Lidarr's `ManualImport` API once the
