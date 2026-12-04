@@ -71,6 +71,14 @@ class DiscogsClient:
         token, key, secret = self._credentials()
         return bool(token or (key and secret))
 
+    def _user_agent(self) -> str:
+        """Return the Discogs User-Agent from env/config, or a placeholder default."""
+        configured = str(self._cfg('discogs_user_agent') or '').strip()
+        env_value = os.environ.get('DISCOGS_USER_AGENT')
+        if env_value and str(env_value).strip():
+            return str(env_value).strip()
+        return configured or _USER_AGENT
+
     # Backward-compatible: tests monkeypatch _throttle. Delegate to the shared
     # rate limiter so both paths serialize against the same state file.
     def _throttle(self) -> None:
@@ -97,7 +105,7 @@ class DiscogsClient:
             params['year'] = str(year).strip()[:4]
 
         token, key, secret = self._credentials()
-        headers = {'User-Agent': _USER_AGENT}
+        headers = {'User-Agent': self._user_agent()}
         if token:
             headers['Authorization'] = 'Discogs token=' + token
         else:
