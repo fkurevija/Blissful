@@ -14,12 +14,14 @@ from typing import Any, Dict, Optional
 
 import requests
 
+from extend.shared_rate_limiter import SharedRateLimiter
+
 logger = logging.getLogger(__name__)
 
 _SEARCH_URL = 'https://musicbrainz.org/ws/2/recording'
 _USER_AGENT = 'Blissful/1.0 ( https://github.com/fkurevija/Blissful )'
 _TIMEOUT = 10
-_MIN_INTERVAL = 1.1  # MusicBrainz requires no more than one request/second.
+_MB_SERVICE = 'musicbrainz.org'
 
 
 class MusicBrainzClient:
@@ -27,7 +29,7 @@ class MusicBrainzClient:
 
     def __init__(self, config_manager: Any = None):
         self.config_manager = config_manager
-        self._last_request_at = 0.0
+        self._rate_limiter = SharedRateLimiter()
 
     def _cfg(self, key: str, default: Any = None) -> Any:
         cm = self.config_manager
@@ -58,15 +60,14 @@ class MusicBrainzClient:
             return str(env_value).strip()
         return configured or _USER_AGENT
 
-    def _throttle(self) -> None:
-        wait = _MIN_INTERVAL - (time.monotonic() - self._last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_request_at = time.monotonic()
-
     @staticmethod
     def _quote(value: str) -> str:
         return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+    # Backward-compatible: tests monkeypatch _throttle. Delegate to the shared
+    # rate limiter so both paths serialize against the same state file.
+    def _throttle(self) -> None:
+        self._rate_limiter.acquire(_MB_SERVICE)
 
     # ------------------------------------------------------------------
     # Public API
@@ -84,7 +85,7 @@ class MusicBrainzClient:
             query += ' AND release:%s' % self._quote(album)
         params = {'query': query, 'fmt': 'json', 'limit': 5}
 
-        self._throttle()
+        self._rate_limiter.acquire(_MB_SERVICE)
         try:
             response = requests.get(
                 _SEARCH_URL, params=params,
@@ -93,8 +94,10 @@ class MusicBrainzClient:
             logger.debug('MusicBrainz search failed: %s', type(exc).__name__)
             return None
         if response.status_code == 429:
+            self._rate_limiter.record_backoff(_MB_SERVICE, 60)
             logger.warning('MusicBrainz rate limited; skipping metadata lookup')
             return None
+        self._rate_limiter.record_request(_MB_SERVICE)
         if response.status_code != 200:
             logger.warning('MusicBrainz search failed (HTTP %s)', response.status_code)
             return None
