@@ -23,6 +23,12 @@
                 <small id="qualityHelp">Higher quality = larger file size</small>
             </div>
 
+            <div class="form-group">
+                <label for="maxSingleTrackSeconds">Max single-track length (seconds)</label>
+                <input type="number" id="maxSingleTrackSeconds" min="0" max="86400" step="1" value="0">
+                <small>Optional absolute backstop (0 = off). Track length is normally validated against Lidarr's expected duration, so long prog/metal tracks are fine; this is only used when Lidarr gives no expected length.</small>
+            </div>
+
             <!-- Audio Processing Section -->
             <div class="collapsible-section">
                 <h3 class="collapsible-header collapsed" onclick="toggleSection('audioProcessing')">

@@ -191,6 +191,49 @@ class AlbumManager:
                 'error': str(e)
             }
     
+    @staticmethod
+    def _duration_ok(measured, expected, primary_tol, fallback_tol, max_single_seconds):
+        '''Guarded length check used after conversion.
+
+        Primary guard: compare against Lidarr's expected track length (a tolerance plus a
+        generous multiple of it), which correctly accepts long prog/metal tracks because it
+        uses the real expected duration. The absolute cap is only an opt-in last-resort for
+        the case where no expected duration is available.
+        '''
+        if measured is None:
+            return True  # cannot measure -> do not reject on a failed measurement
+        try:
+            measured = float(measured)
+        except (TypeError, ValueError):
+            return True
+
+        # Optional absolute backstop, used only when no expected length exists.
+        # 0/None disables it: there is no sane universal maximum track length.
+        cap = None
+        try:
+            cap = float(max_single_seconds) if max_single_seconds is not None else None
+        except (TypeError, ValueError):
+            cap = None
+        if cap is not None and cap <= 0:
+            cap = None
+
+        if expected is not None:
+            try:
+                expected = float(expected)
+            except (TypeError, ValueError):
+                expected = None
+        if expected is not None and expected > 0:
+            tolerance = max(float(primary_tol or 0), float(fallback_tol or 0))
+            if abs(measured - expected) > tolerance * expected:
+                return False
+            # Relative guard against the real expected length (not an absolute constant)
+            return measured <= expected * 3.0
+
+        # No expected duration: only the optional absolute cap applies.
+        if cap is None:
+            return True
+        return measured <= cap
+
     def download_album(self, artist, album, tracks, target_path='',
                        should_cancel=None, retry_delay=None, on_progress=None,
                        resume_state=None, total_tracks=None, album_id=None):
@@ -222,8 +265,14 @@ class AlbumManager:
             }
             config = self.config_manager.get_config()
 
-            # Fetch album-level release date from Lidarr as fallback for track year
+            # Fetch album-level release date and per-track durations from Lidarr.
+            # The userscript does not send an expected duration, so resolve one
+            # from Lidarr by track number when the caller omits it — otherwise
+            # the length check is skipped and a full-album result can pass as a
+            # single track.
             album_release_date = None
+            duration_by_track = {}    # str(trackNumber) -> seconds
+            duration_by_medium = {}   # (str(mediumNumber), str(trackNumber)) -> seconds
             if album_id:
                 try:
                     # album_id may be a MusicBrainz UUID (Lidarr album pages
@@ -245,6 +294,17 @@ class AlbumManager:
                     album_data = lidarr_client.get_album(album_id_int)
                     if album_data:
                         album_release_date = album_data.get('releaseDate')
+                    for _lt in (lidarr_client.get_album_tracks(album_id_int) or []):
+                        try:
+                            _dur = float(_lt.get('duration') or 0) / 1000.0
+                        except (TypeError, ValueError):
+                            _dur = 0.0
+                        if _dur <= 0:
+                            continue
+                        _number = str(_lt.get('trackNumber'))
+                        _medium = str(_lt.get('mediumNumber') or _lt.get('discNumber') or 1)
+                        duration_by_medium[(_medium, _number)] = _dur
+                        duration_by_track.setdefault(_number, _dur)
                 except Exception:
                     logger.debug("Could not fetch album release date from Lidarr", exc_info=True)
 
@@ -300,6 +360,15 @@ class AlbumManager:
                     }
                     try:
                         expected_duration = self._duration_seconds(track.get('duration'))
+                        if expected_duration is None and duration_by_track:
+                            # Caller (e.g. the userscript) omitted the expected
+                            # duration; resolve it from Lidarr by track number so
+                            # the length check actually runs.
+                            _tn = track.get('trackNumber') or track.get('track_number')
+                            _mn = (track.get('mediumNumber') or track.get('discNumber')
+                                   or track.get('disc_number'))
+                            expected_duration = (duration_by_medium.get((str(_mn), str(_tn)))
+                                                or duration_by_track.get(str(_tn)))
                         download_kwargs = {
                             'artist': artist,
                             'title': track.get('title'),
@@ -322,6 +391,42 @@ class AlbumManager:
                                 output_format=config.get('output_format', 'mp3'),
                                 quality=config.get('quality', '320k'),
                             )
+                            # Backstop for the length check: the source-level
+                            # check can be bypassed when no expected duration is
+                            # supplied or the source reports none. Measure the
+                            # converted file and reject it if it does not match the
+                            # expected length (or exceeds the single-track cap).
+                            try:
+                                _measured = self.audio_converter.get_duration(converted_file)
+                            except Exception:
+                                _measured = None
+                            if not self._duration_ok(
+                                    _measured, expected_duration,
+                                    float(config.get('max_duration_deviation', 0.20) or 0.20),
+                                    float(config.get('max_duration_fallback_deviation', 0.25) or 0.25),
+                                    config.get('max_single_track_seconds'),
+                            ):
+                                try:
+                                    Path(converted_file).unlink(missing_ok=True)
+                                except Exception:
+                                    pass
+                                _shown = _measured if _measured is not None else 'unknown'
+                                logger.warning(
+                                    f'Rejected {artist} - {track.get("title")}: converted '
+                                    f'duration {_shown}s does not match expected '
+                                    f'{expected_duration}s'
+                                )
+                                track_result['success'] = False
+                                track_result['error'] = (
+                                    f'Downloaded audio for {artist} - {track.get("title")} '
+                                    f'has duration {_shown}s, expected ~{expected_duration}s'
+                                )
+                                failures[id(track)] = track_result
+                                # Record as a normal (retriable) failure so it is
+                                # counted in results and rescheduled, like a
+                                # download failure.
+                                next_pending.append(track)
+                                continue
                             if self._is_enabled(config, 'embed_metadata'):
                                 thumbnail = None
                                 if self._is_enabled(config, 'embed_thumbnail'):
@@ -373,10 +478,14 @@ class AlbumManager:
                                 logger.info(
                                     "Moved completed download to Lidarr watch directory: %s", final_path
                                 )
-                                # Also copy to Music library path so Lidarr's
-                                # rescan_album can detect it. ManualImport is
-                                # broken in Lidarr v3.1.6.5079, so rescan is
-                                # the reliable import path.
+                                # WORKAROUND for Lidarr's broken ManualImport: copy the
+                                # completed download to the Music library path so
+                                # rescan_album can detect it (ManualImport is broken in
+                                # Lidarr v3.1.6.5079, so rescan is the reliable import
+                                # path).
+                                # ROADMAP: remove this /media/Music copy (and the matching
+                                # job_manager.heal_import import) and go back to triggering
+                                # ManualImport once Lidarr fixes the ManualImport bug.
                                 library_path = f"/media/Music/{safe_artist}/{safe_album_name}/{download_filename}"
                                 library_target = Path(library_path)
                                 library_target.parent.mkdir(parents=True, exist_ok=True)

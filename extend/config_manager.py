@@ -176,6 +176,7 @@ class ConfigManager:
             'validate_duration': True,
             'max_duration_deviation': 0.20,
             'max_duration_fallback_deviation': 0.25,
+            'max_single_track_seconds': 0,  # optional absolute backstop in seconds (0 = off); Lidarr expected duration is the normal guard
             'use_lidarr_naming': True,
             'enable_jobs': True,
             'auto_retry_failed': False,
@@ -435,6 +436,13 @@ class ConfigManager:
                 deviation = float(config['max_duration_fallback_deviation'])
                 if 0 <= deviation <= 1:
                     validated['max_duration_fallback_deviation'] = deviation
+            except (ValueError, TypeError):
+                pass
+        if 'max_single_track_seconds' in config:
+            try:
+                cap = float(config['max_single_track_seconds'])
+                if cap >= 0:
+                    validated['max_single_track_seconds'] = int(cap)
             except (ValueError, TypeError):
                 pass
         if 'metadata_provider_order' in config and isinstance(config['metadata_provider_order'], list):
