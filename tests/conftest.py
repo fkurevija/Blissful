@@ -85,3 +85,20 @@ def fake_response():
         response.headers = {} if headers is None else headers
         return response
     return _make
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _ensure_media_music_writable():
+    """Ensure /media/Music exists and is writable.
+
+    The album/job download path writes completed tracks to /media/Music
+    (a Lidarr ManualImport workaround), so the tests need it writable.
+    The CI workflow creates it with sudo; here we also provision it for
+    local runs (best-effort) so the suite is self-contained.
+    """
+    target = Path('/media/Music')
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        target.chmod(0o777)
+    except OSError:
+        pass  # best-effort; the CI workflow handles the sudo case

@@ -46,6 +46,13 @@ jobs:
             node --check "$file"
           done
 
+      # The album/job download path writes completed tracks to /media/Music
+      # (a Lidarr ManualImport workaround), so the test user needs it writable.
+      - name: Ensure /media/Music is writable
+        run: |
+          sudo mkdir -p /media/Music
+          sudo chown -R "$(id -u):$(id -g)" /media/Music
+
       # Three consecutive runs expose order-dependent and wall-clock flakes.
       - name: Pytest (three consecutive runs)
         run: |
