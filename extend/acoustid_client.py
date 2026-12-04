@@ -22,12 +22,14 @@ from typing import Any, Dict, Optional
 
 import requests
 
+from extend.shared_rate_limiter import SharedRateLimiter
+
 logger = logging.getLogger(__name__)
 
 _LOOKUP_URL = 'https://api.acoustid.org/v2/lookup'
 _TIMEOUT = 15
 _FPCALC_TIMEOUT = 120
-_MIN_INTERVAL = 0.4  # AcoustID asks for no more than 3 requests/second.
+_AC_SERVICE = 'api.acoustid.org'
 _DEFAULT_MIN_SCORE = 0.75
 _NON_WORD = re.compile(r'[^a-z0-9]+')
 
@@ -45,7 +47,7 @@ class AcoustIDClient:
 
     def __init__(self, config_manager: Any = None):
         self.config_manager = config_manager
-        self._last_request_at = 0.0
+        self._rate_limiter = SharedRateLimiter()
 
     # ------------------------------------------------------------------
     # Configuration helpers
@@ -101,12 +103,6 @@ class AcoustIDClient:
             return _DEFAULT_MIN_SCORE
         return min(1.0, max(0.0, value))
 
-    def _throttle(self) -> None:
-        wait = _MIN_INTERVAL - (time.monotonic() - self._last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_request_at = time.monotonic()
-
     # ------------------------------------------------------------------
     # Fingerprinting
     # ------------------------------------------------------------------
@@ -154,7 +150,7 @@ class AcoustIDClient:
             'meta': 'recordings+releasegroups+compress',
         }
 
-        self._throttle()
+        self._rate_limiter.acquire(_AC_SERVICE)
         try:
             response = requests.post(
                 _LOOKUP_URL, data=data, headers=headers, timeout=_TIMEOUT)
@@ -162,8 +158,10 @@ class AcoustIDClient:
             logger.debug('AcoustID lookup failed: %s', type(exc).__name__)
             return None
         if response.status_code == 429:
+            self._rate_limiter.record_backoff(_AC_SERVICE, 60)
             logger.warning('AcoustID rate limited; skipping verification')
             return None
+        self._rate_limiter.record_request(_AC_SERVICE)
         if response.status_code != 200:
             logger.warning('AcoustID lookup failed (HTTP %s)', response.status_code)
             return None
