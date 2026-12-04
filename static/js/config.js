@@ -70,6 +70,7 @@ const CONFIG_FIELDS = [
       maskedPlaceholder: 'Token configured (leave blank to keep)' },
     { key: 'search_results_per_source', id: 'searchResultsPerSource', type: 'int',
       default: 3, min: 1, max: 10 },
+    { key: 'max_single_track_seconds', id: 'maxSingleTrackSeconds', type: 'int', default: 0, min: 0, max: 86400 },
     { key: 'youtube_cookies', selector: '.youtube-cookies-field', type: 'sharedSecret',
       default: '', maskedPlaceholder: 'Cookies configured (leave blank to keep)',
       plainPlaceholder: 'Or paste Netscape-format cookies.txt from a signed-in browser' },

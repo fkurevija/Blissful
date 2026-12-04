@@ -785,10 +785,15 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         # Sanitize filename
         safe_name = doc_name.replace('..', '').replace('/', '').replace('\\', '')
         
-        # Try to read the markdown file
-        docs_path = os.path.join('docs', f'{safe_name}.md')
+        # Try to read the markdown file (docs/ root, then docs/guides/).
+        # "README" falls back to the repo-root README.md (canonical overview).
+        candidates = [os.path.join('docs', f'{safe_name}.md'),
+                      os.path.join('docs', 'guides', f'{safe_name}.md')]
+        if safe_name == 'README':
+            candidates.append('README.md')
+        docs_path = next((c for c in candidates if os.path.exists(c)), None)
         
-        if not os.path.exists(docs_path):
+        if not docs_path:
             return jsonify({
                 'success': False,
                 'error': f'Documentation file not found: {safe_name}.md'
