@@ -131,5 +131,6 @@ variables change. Keep all three READMEs consistent, including the fork note and
 - Committing with the default CRLF conversion (`git -c core.autocrlf=false commit` is required).
 - Pushing, deploying, or restarting the media server without explicit approval.
 - Editing generated/build directories or credentials.
+- Committing secret/key values, `.env` files, real configuration files, or credentials. Use sample/template files (`.env.sample`, `config.sample.yaml`, etc.) instead.
 - Blindly guessing root causes without checking logs or tests.
 - Pushing to a remote repository without explicit approval.
