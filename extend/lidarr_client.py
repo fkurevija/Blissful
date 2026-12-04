@@ -397,25 +397,31 @@ class LidarrClient:
             logger.error(f"Error rescanning album: {e}")
             return False
 
-    def manual_import_album(self, album_id: int) -> bool:
+    def manual_import_album(self, album_id: int, folder: Optional[str] = None) -> bool:
         """
         Trigger a ManualImport command for a specific album to import
         newly downloaded files into Lidarr's library.
 
         Args:
             album_id: Album ID to import
+            folder: Optional download folder path to scan for files.
+                    Without this, Lidarr may fail with NullReferenceException
+                    for albums not downloaded through its download client.
 
         Returns:
             True if successful
         """
         try:
+            payload = {
+                'name': 'ManualImport',
+                'albumId': album_id
+            }
+            if folder:
+                payload['folder'] = folder
             response = requests.post(
                 f"{self.url}/api/v1/command",
                 headers=self.headers,
-                json={
-                    'name': 'ManualImport',
-                    'albumId': album_id
-                },
+                json=payload,
                 timeout=10
             )
             logger.info(f"Triggered manual import for album {album_id}")
