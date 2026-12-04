@@ -131,6 +131,11 @@ class AcoustIDClient:
             logger.debug('AcoustID fingerprint failed: %s', type(exc).__name__)
             return None
 
+    # Backward-compatible: tests monkeypatch _throttle. Delegate to the shared
+    # rate limiter so both paths serialize against the same state file.
+    def _throttle(self) -> None:
+        self._rate_limiter.acquire(_AC_SERVICE)
+
     # ------------------------------------------------------------------
     # Lookup / verification
     # ------------------------------------------------------------------
