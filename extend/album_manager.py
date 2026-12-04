@@ -5,7 +5,9 @@ Handles album information, tracks, and bulk album downloads
 
 import logging
 import random
+import shutil
 import time
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -371,6 +373,23 @@ class AlbumManager:
                                 logger.info(
                                     "Moved completed download to Lidarr watch directory: %s", final_path
                                 )
+                                # Also copy to Music library path so Lidarr's
+                                # rescan_album can detect it. ManualImport is
+                                # broken in Lidarr v3.1.6.5079, so rescan is
+                                # the reliable import path.
+                                library_path = f"/media/Music/{safe_artist}/{safe_album_name}/{download_filename}"
+                                library_target = Path(library_path)
+                                library_target.parent.mkdir(parents=True, exist_ok=True)
+                                try:
+                                    shutil.copy2(str(final_path), str(library_target))
+                                    logger.info(
+                                        "Copied completed download to Music library: %s", library_path
+                                    )
+                                except (FileNotFoundError, OSError) as e:
+                                    logger.warning(
+                                        "Could not copy completed download to Music library %s: %s",
+                                        library_path, e
+                                    )
                             track_result['success'] = True
                             results['successful'] += 1
                             results['completed_tracks'] += 1
