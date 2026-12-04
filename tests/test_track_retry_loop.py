@@ -66,6 +66,18 @@ class Downloads:
         self.calls = []
         self.progress = []
 
+    def _sanitize_filename(self, filename: str) -> str:
+        invalid_chars = '<>:"\\/|?*'
+        for char in invalid_chars:
+            filename = filename.replace(char, '_')
+        filename = filename.strip('. ')
+        if len(filename) > 200:
+            filename = filename[:200]
+        return filename
+
+    def move_to_target(self, source_file: str, target_path: str, path_mapping=None) -> str:
+        return target_path
+
     def download_track(self, **kwargs):
         title = kwargs['title']
         self.calls.append(title)
