@@ -34,6 +34,33 @@
         <div id="metadataProviderList" class="metadata-provider-list">
             <!-- Populated by metadata.js -->
         </div>
+
+        <div class="metadata-proxy">
+            <div class="metadata-header">
+                <div class="metadata-info">
+                    <strong>🌐 meta-tronome proxy</strong>
+                    <small>Optional — route metadata lookups through a shared proxy</small>
+                </div>
+                <div class="source-controls">
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="metaTronomeEnabled">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
+            <div class="metadata-proxy-fields">
+                <div class="form-group">
+                    <label for="metaTronomeUrl">meta-tronome URL</label>
+                    <div class="proxy-url-row">
+                        <input type="text" id="metaTronomeUrl" placeholder="http://127.0.0.1:8080">
+                        <button type="button" class="btn btn-secondary" onclick="testMetaTronomeConnection()">Test</button>
+                    </div>
+                    <div id="metaTronomeResult" class="message"></div>
+                    <small>Base URL of the meta-tronome proxy. When enabled, MusicBrainz, Discogs and AcoustID lookups are sent here instead of directly to the services. The URL must be a reachable meta-tronome instance — enabling it with a missing or invalid URL blocks saving.</small>
+                </div>
+                <small class="metadata-proxy-hint">meta-tronome caches metadata lookups and rate-limits each service across all apps, so repeat queries don't re-hit MusicBrainz/Discogs/AcoustID. When enabled, Blissful sends those lookups through the proxy and skips its own local rate limiter.</small>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -72,4 +99,13 @@
 .source-priority-item.expanded .source-fields { display: block; }
 .source-fields textarea { width: 100%; padding: 10px; background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-color); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85rem; }
 .source-fields .form-group small { display: block; margin-top: 5px; color: var(--text-muted); font-size: 0.85rem; }
+.metadata-proxy { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-color); }
+.metadata-proxy .metadata-info strong { font-size: 1rem; }
+.metadata-proxy-fields { margin-top: 12px; }
+.metadata-proxy-fields input[type="text"] { width: 100%; padding: 12px; background: var(--bg-color); border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-color); font-size: 1rem; }
+.proxy-url-row { display: flex; gap: 8px; align-items: stretch; }
+.proxy-url-row input[type="text"] { flex: 1; min-width: 0; }
+.proxy-url-row .btn { white-space: nowrap; }
+.metadata-proxy-fields small { display: block; margin-top: 5px; color: var(--text-muted); font-size: 0.85rem; }
+.metadata-proxy-hint { display: block; margin-top: 10px; color: var(--text-muted); font-size: 0.85rem; line-height: 1.4; }
 </style>

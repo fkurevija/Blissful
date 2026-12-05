@@ -87,10 +87,12 @@ class ConfigManager:
             'POT_PROVIDER_URL': 'pot_provider_url',
             'DENO_PATH': 'deno_path',
             'YT_DLP_CONFIG_FILE': 'ytdlp_config_file',
+            'META_TRONOME_ENABLED': 'meta_tronome_enabled',
+            'META_TRONOME_URL': 'meta_tronome_url',
         }
         bool_keys = {'enable_pot_provider', 'spotify_metadata_enabled',
                      'discogs_metadata_enabled', 'acoustid_verify_enabled',
-                     'musicbrainz_metadata_enabled',
+                     'musicbrainz_metadata_enabled', 'meta_tronome_enabled',
                      'wanted_search_enabled', 'stale_cleanup_enabled',
                      'prefer_blissful_for_stale'}
         int_keys = {'search_results_per_source', 'lidarr_command_timeout_minutes'}
@@ -160,6 +162,12 @@ class ConfigManager:
             'acoustid_user_key': '',
             'acoustid_fpcalc_path': '',
             'acoustid_min_score': 0.75,
+            # meta-tronome metadata proxy (opt-in). When enabled AND a URL is
+            # set, Blissful sends MusicBrainz/Discogs/AcoustID lookups through
+            # the proxy and skips its own local rate limiter (the proxy owns
+            # rate limiting). Blank URL falls back to direct calls.
+            'meta_tronome_enabled': False,
+            'meta_tronome_url': '',
             # Optional API token. Off by default; enable when exposing Blissful
             # beyond a trusted LAN/VPN. BLISSFUL_AUTH_TOKEN env wins.
             'auth_token': '',

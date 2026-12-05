@@ -7,6 +7,7 @@ from flask import request, jsonify, render_template, Response
 import logging
 
 from .auth import get_token
+from . import meta_tronome
 from .youtube_login import YouTubeLoginService
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,10 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             data = request.json or {}
             merged = config_manager.get_config()
             merged.update(data)
+            valid, error = meta_tronome.validate(
+                merged.get('meta_tronome_enabled'), merged.get('meta_tronome_url'))
+            if not valid:
+                return jsonify({'success': False, 'error': error}), 400
             if not config_manager.save_config(merged):
                 return jsonify({'success': False, 'error': 'Could not write configuration'}), 500
             return jsonify({'success': True, 'message': 'Configuration saved successfully'})
@@ -569,6 +574,19 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             logger.error(f"Error testing Lidarr connection: {e}")
             return jsonify({'success': False, 'error': str(e)}), 500
     
+    @app.route('/api/test-meta-tronome', methods=['POST'])
+    def test_meta_tronome():
+        """Test a meta-tronome proxy URL without persisting it."""
+        try:
+            url = (request.json or {}).get('url', '')
+            ok, message = meta_tronome.probe(url)
+            if ok:
+                return jsonify({'success': True, 'message': message})
+            return jsonify({'success': False, 'error': message}), 400
+        except Exception as e:
+            logger.error(f"Error testing meta-tronome: {e}")
+            return jsonify({'success': False, 'error': str(e)}), 500
+
     @app.route('/api/lidarr-paths', methods=['POST'])
     def get_lidarr_paths():
         """Get root folders from Lidarr for path mapping"""

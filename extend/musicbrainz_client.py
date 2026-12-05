@@ -67,7 +67,21 @@ class MusicBrainzClient:
     # Backward-compatible: tests monkeypatch _throttle. Delegate to the shared
     # rate limiter so both paths serialize against the same state file.
     def _throttle(self) -> None:
-        self._rate_limiter.acquire(_MB_SERVICE)
+        # The meta-tronome proxy owns rate limiting when configured, so skip
+        # the local limiter to avoid double-throttling.
+        if not self._meta_tronome_active():
+            self._rate_limiter.acquire(_MB_SERVICE)
+
+    def _meta_tronome_active(self) -> bool:
+        url = str(self._cfg('meta_tronome_url', '') or '').strip()
+        return bool(self._cfg('meta_tronome_enabled', False)) and bool(url)
+
+    def _meta_tronome_url(self, direct_url: str, service: str,
+                         proxy_path: str) -> str:
+        if not self._meta_tronome_active():
+            return direct_url
+        base = str(self._cfg('meta_tronome_url', '')).strip().rstrip('/')
+        return f'{base}/proxy/{service}{proxy_path}'
 
     # ------------------------------------------------------------------
     # Public API
@@ -85,19 +99,24 @@ class MusicBrainzClient:
             query += ' AND release:%s' % self._quote(album)
         params = {'query': query, 'fmt': 'json', 'limit': 5}
 
-        self._rate_limiter.acquire(_MB_SERVICE)
+        proxy = self._meta_tronome_active()
+        url = self._meta_tronome_url(_SEARCH_URL, 'musicbrainz', '/recording')
+        if not proxy:
+            self._rate_limiter.acquire(_MB_SERVICE)
         try:
             response = requests.get(
-                _SEARCH_URL, params=params,
+                url, params=params,
                 headers={'User-Agent': self._user_agent()}, timeout=_TIMEOUT)
         except Exception as exc:
             logger.debug('MusicBrainz search failed: %s', type(exc).__name__)
             return None
         if response.status_code == 429:
-            self._rate_limiter.record_backoff(_MB_SERVICE, 60)
+            if not proxy:
+                self._rate_limiter.record_backoff(_MB_SERVICE, 60)
             logger.warning('MusicBrainz rate limited; skipping metadata lookup')
             return None
-        self._rate_limiter.record_request(_MB_SERVICE)
+        if not proxy:
+            self._rate_limiter.record_request(_MB_SERVICE)
         if response.status_code != 200:
             logger.warning('MusicBrainz search failed (HTTP %s)', response.status_code)
             return None

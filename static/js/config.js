@@ -294,6 +294,13 @@ async function saveConfiguration() {
             if (desc.type !== 'sharedSecret') config[desc.key] = cfg[desc.key];
         });
         Object.assign(config, getMetadataProviderState());
+
+        // Client-side guard: an enabled proxy needs a URL. The server
+        // re-checks (and probes) this on save; this just fails fast for the empty case.
+        if (config.meta_tronome_enabled && !String(config.meta_tronome_url || '').trim()) {
+            showNotification('❌ Meta-tronome proxy is enabled but no URL is set. Disable it or provide a URL.', 'error');
+            return;
+        }
         config.lidarr_path_mapping = getPathMappings();
         config.source_priorities = getSourcePriorities();   // state, not DOM text
         config.youtube_cookies = cfg[COOKIES_FIELD.key];
@@ -313,7 +320,12 @@ async function saveConfiguration() {
         });
 
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            let message = `HTTP error! status: ${response.status}`;
+            try {
+                const body = await response.json();
+                if (body && body.error) message = body.error;
+            } catch (_) { /* keep the generic message */ }
+            throw new Error(message);
         }
 
         const data = await response.json();
@@ -380,6 +392,45 @@ async function testLidarrConnection() {
         }
     } catch (error) {
         console.error('Error testing connection:', error);
+        resultDiv.className = 'message error';
+        resultDiv.textContent = '❌ Connection failed: ' + error.message;
+    }
+}
+
+async function testMetaTronomeConnection() {
+    const urlField = document.getElementById('metaTronomeUrl');
+    const resultDiv = document.getElementById('metaTronomeResult');
+
+    const url = (urlField ? urlField.value : '').trim();
+    if (!resultDiv) return;
+
+    if (!url) {
+        resultDiv.className = 'message error';
+        resultDiv.textContent = 'Please enter a meta-tronome URL first.';
+        return;
+    }
+
+    resultDiv.className = 'message info';
+    resultDiv.textContent = 'Testing connection...';
+
+    try {
+        const response = await fetch('/api/test-meta-tronome', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url })
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            resultDiv.className = 'message success';
+            resultDiv.textContent = '✅ ' + (data.message || 'Connected to meta-tronome.');
+        } else {
+            resultDiv.className = 'message error';
+            resultDiv.textContent = '❌ ' + (data.error || 'Could not connect to meta-tronome.');
+        }
+    } catch (error) {
+        console.error('Error testing meta-tronome:', error);
         resultDiv.className = 'message error';
         resultDiv.textContent = '❌ Connection failed: ' + error.message;
     }

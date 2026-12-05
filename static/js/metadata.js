@@ -167,6 +167,11 @@ function loadMetadataProviders(config) {
     });
     providers.forEach((provider, index) =>
         container.appendChild(createMetadataItem(provider, index, config)));
+
+    const proxyEnabledEl = document.getElementById('metaTronomeEnabled');
+    if (proxyEnabledEl) proxyEnabledEl.checked = !!config.meta_tronome_enabled;
+    const proxyUrlEl = document.getElementById('metaTronomeUrl');
+    if (proxyUrlEl) proxyUrlEl.value = config.meta_tronome_url || '';
 }
 
 function handleMetadataDragStart(e) {
@@ -234,6 +239,11 @@ function getMetadataProviderState() {
             state[fieldConfig.configKey] = value;
         });
     });
+
+    const proxyEnabledEl = document.getElementById('metaTronomeEnabled');
+    const proxyUrlEl = document.getElementById('metaTronomeUrl');
+    state.meta_tronome_enabled = !!(proxyEnabledEl && proxyEnabledEl.checked);
+    state.meta_tronome_url = (proxyUrlEl ? proxyUrlEl.value : '').trim();
     return state;
 }
 
