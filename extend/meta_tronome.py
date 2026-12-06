@@ -5,11 +5,18 @@ shared meta-tronome instance. This module makes that setup enforceable:
 :func:`validate` is the save-time rule (an enabled proxy must have a reachable
 URL that actually answers as meta-tronome) and :func:`probe` is the lightweight
 liveness check behind the on-screen "Test" button and the save guard.
+
+Piece B adds auto mode via the ``META_TRONOME_AUTO`` stack marker:
+:func:`resolve` picks the backend (proxy vs direct+shared-limiter), probing in
+auto mode and falling back to direct + limiter (surfacing via :func:`set_notifier`)
+when the proxy is unreachable -- the D2 "ask, never silent" behavior, adapted
+to Blissful's GUI (notification/actionable toggle rather than a blocking prompt).
 """
 from __future__ import annotations
 
 import json
 import logging
+import os
 import urllib.parse
 import urllib.request
 
@@ -67,3 +74,77 @@ def validate(enabled, url):
         return False, ("Meta-tronome proxy is enabled but no URL is set. "
                        "Disable it or provide a proxy URL.")
     return probe(url)
+
+
+# --- auto mode (stack marker) + D2 fallback (Piece B) -----------------------
+
+AUTO_ENV = "META_TRONOME_AUTO"
+# Blissful runs in a container on the meta-proxy network; the service is
+# reachable there as meta-tronome:8090. Override via META_TRONOME_URL.
+DEFAULT_STACK_URL = "http://meta-tronome:8090"
+_TRUTHY = {"1", "true", "yes", "on"}
+_RESOLVED: dict = {}  # (auto, enabled, url) -> (use_proxy, base)
+
+
+def auto_mode() -> bool:
+    """True when the stack marker requests automatic proxying."""
+    return str(os.environ.get(AUTO_ENV) or "").strip().lower() in _TRUTHY
+
+
+def reachable(url, timeout=_TIMEOUT) -> bool:
+    """True if ``url`` answers meta-tronome's /health (bool convenience)."""
+    ok, _ = probe(url, timeout=timeout)
+    return ok
+
+
+def _default_notify(message: str) -> None:
+    logger.warning(message)
+
+
+_notify = _default_notify
+
+
+def set_notifier(fn) -> None:
+    """Install a UI notifier for auto-mode fallback notices (e.g. a toast)."""
+    global _notify
+    _notify = fn
+
+
+def reset_resolution() -> None:
+    """Clear the backend-resolution cache (tests / config reload)."""
+    _RESOLVED.clear()
+
+
+def resolve(enabled, url, notify=None) -> "tuple":
+    """Resolve the metadata backend for one client.
+
+    Returns ``(use_proxy, base_url)``. When the stack marker is set (auto
+    mode) the proxy is assumed desired and verified with a liveness probe;
+    if it is unreachable the backend falls back to direct + shared limiter
+    and ``notify`` (default: log) is called once per configuration. This is
+    Blissful's realization of D2: surfaced and actionable (the meta-tronome
+    toggle remains), never silent.
+    """
+    enabled = bool(enabled)
+    url = (url or "").strip().rstrip("/")
+    key = (auto_mode(), enabled, url)
+    if key in _RESOLVED:
+        return _RESOLVED[key]
+    if not auto_mode():
+        result = (True, url) if (enabled and url) else (False, "")
+        _RESOLVED[key] = result
+        return result
+    base = url or DEFAULT_STACK_URL
+    if reachable(base):
+        result = (True, base)
+    else:
+        message = (
+            f"meta-tronome unreachable at {base} in auto mode "
+            f"(META_TRONOME_AUTO); using direct metadata + shared limiter "
+            f"for this session."
+        )
+        logger.warning(message)
+        (notify or _notify)(message)
+        result = (False, "")
+    _RESOLVED[key] = result
+    return result

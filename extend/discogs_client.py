@@ -15,6 +15,7 @@ from typing import Any, Dict, Optional
 
 import requests
 
+from extend import meta_tronome
 from extend.shared_rate_limiter import SharedRateLimiter
 
 logger = logging.getLogger(__name__)
@@ -87,15 +88,22 @@ class DiscogsClient:
         if not self._meta_tronome_active():
             self._rate_limiter.acquire(_DG_SERVICE)
 
+    def _tronome(self):
+        """Resolve the proxy backend once per client (cached; auto-mode aware)."""
+        if not hasattr(self, "_tronome_cache"):
+            enabled = bool(self._cfg('meta_tronome_enabled', False))
+            url = str(self._cfg('meta_tronome_url', '') or '').strip()
+            self._tronome_cache = meta_tronome.resolve(enabled, url)
+        return self._tronome_cache
+
     def _meta_tronome_active(self) -> bool:
-        url = str(self._cfg('meta_tronome_url', '') or '').strip()
-        return bool(self._cfg('meta_tronome_enabled', False)) and bool(url)
+        return self._tronome()[0]
 
     def _meta_tronome_url(self, direct_url: str, service: str,
                          proxy_path: str) -> str:
-        if not self._meta_tronome_active():
+        is_proxy, base = self._tronome()
+        if not is_proxy:
             return direct_url
-        base = str(self._cfg('meta_tronome_url', '')).strip().rstrip('/')
         return f'{base}/proxy/{service}{proxy_path}'
 
     # ------------------------------------------------------------------
