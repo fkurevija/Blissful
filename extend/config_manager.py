@@ -89,6 +89,7 @@ class ConfigManager:
             'YT_DLP_CONFIG_FILE': 'ytdlp_config_file',
             'META_TRONOME_ENABLED': 'meta_tronome_enabled',
             'META_TRONOME_URL': 'meta_tronome_url',
+            'META_TRONOME_URLS': 'meta_tronome_urls',
         }
         bool_keys = {'enable_pot_provider', 'spotify_metadata_enabled',
                      'discogs_metadata_enabled', 'acoustid_verify_enabled',
@@ -168,6 +169,7 @@ class ConfigManager:
             # rate limiting). Blank URL falls back to direct calls.
             'meta_tronome_enabled': False,
             'meta_tronome_url': '',
+            'meta_tronome_urls': '',
             # Optional API token. Off by default; enable when exposing Blissful
             # beyond a trusted LAN/VPN. BLISSFUL_AUTH_TOKEN env wins.
             'auth_token': '',

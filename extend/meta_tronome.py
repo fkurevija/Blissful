@@ -11,6 +11,11 @@ Piece B adds auto mode via the ``META_TRONOME_AUTO`` stack marker:
 auto mode and falling back to direct + limiter (surfacing via :func:`set_notifier`)
 when the proxy is unreachable -- the D2 "ask, never silent" behavior, adapted
 to Blissful's GUI (notification/actionable toggle rather than a blocking prompt).
+
+(B) active-passive failover: ``META_TRONOME_URLS`` (comma-separated, primary
+first) makes :func:`resolve` probe endpoints in order and use the first
+reachable, falling back to direct only when all are unreachable. The default
+stays single-endpoint (A).
 """
 from __future__ import annotations
 
@@ -115,36 +120,62 @@ def reset_resolution() -> None:
     _RESOLVED.clear()
 
 
-def resolve(enabled, url, notify=None) -> "tuple":
+def _endpoint_list(enabled, url, urls):
+    """Ordered proxy endpoints, primary first (B: active-passive failover).
+
+    ``urls`` (when given) is the ``META_TRONOME_URLS`` list; otherwise the
+    single ``url`` or the auto default is used. A single explicit endpoint
+    keeps the original no-probe behavior; failover engages when auto mode is
+    on or more than one endpoint is configured.
+    """
+    if urls:
+        eps = [u.strip().rstrip("/") for u in urls if u.strip()]
+        if eps:
+            return eps
+    url = (url or "").strip().rstrip("/")
+    if url:
+        return [url]
+    if auto_mode():
+        return [DEFAULT_STACK_URL]
+    return []
+
+
+def resolve(enabled, url, notify=None, urls=None) -> "tuple":
     """Resolve the metadata backend for one client.
 
-    Returns ``(use_proxy, base_url)``. When the stack marker is set (auto
-    mode) the proxy is assumed desired and verified with a liveness probe;
-    if it is unreachable the backend falls back to direct + shared limiter
-    and ``notify`` (default: log) is called once per configuration. This is
-    Blissful's realization of D2: surfaced and actionable (the meta-tronome
-    toggle remains), never silent.
+    Returns ``(use_proxy, base_url)``. In auto mode (stack marker) or with a
+    multi-endpoint ``urls`` list (B: active-passive failover) the proxy is
+    assumed desired and probed in order, using the first reachable endpoint;
+    if all are unreachable the backend falls back to direct + shared limiter
+    and ``notify`` (default: log) is called once per configuration. A single
+    explicit endpoint is not probed (unchanged). This is Blissful's
+    realization of D2: surfaced and actionable, never silent.
     """
     enabled = bool(enabled)
-    url = (url or "").strip().rstrip("/")
-    key = (auto_mode(), enabled, url)
+    eps = _endpoint_list(enabled, url, urls)
+    key = (auto_mode(), enabled, tuple(eps))
     if key in _RESOLVED:
         return _RESOLVED[key]
-    if not auto_mode():
-        result = (True, url) if (enabled and url) else (False, "")
-        _RESOLVED[key] = result
-        return result
-    base = url or DEFAULT_STACK_URL
-    if reachable(base):
-        result = (True, base)
-    else:
-        message = (
-            f"meta-tronome unreachable at {base} in auto mode "
-            f"(META_TRONOME_AUTO); using direct metadata + shared limiter "
-            f"for this session."
-        )
-        logger.warning(message)
-        (notify or _notify)(message)
+    if not auto_mode() and not enabled:
         result = (False, "")
+    elif not auto_mode() and len(eps) <= 1:
+        # Single explicit endpoint, non-auto: no probing (unchanged).
+        result = (True, eps[0]) if eps else (False, "")
+    else:
+        # Auto mode, or a multi-endpoint (HA) set: probe in order, first wins.
+        for ep in eps:
+            if reachable(ep):
+                result = (True, ep)
+                break
+        else:
+            base = (url or "").strip().rstrip("/") or DEFAULT_STACK_URL
+            message = (
+                f"meta-tronome unreachable at {base} (tried "
+                f"{len(eps)} endpoint(s)) in auto/HA mode; using direct "
+                f"metadata + shared limiter for this session."
+            )
+            logger.warning(message)
+            (notify or _notify)(message)
+            result = (False, "")
     _RESOLVED[key] = result
     return result

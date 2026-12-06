@@ -145,7 +145,9 @@ class AcoustIDClient:
         if not hasattr(self, "_tronome_cache"):
             enabled = bool(self._cfg('meta_tronome_enabled', False))
             url = str(self._cfg('meta_tronome_url', '') or '').strip()
-            self._tronome_cache = meta_tronome.resolve(enabled, url)
+            raw_urls = str(self._cfg('meta_tronome_urls', '') or '').strip()
+            urls = [u.strip().rstrip('/') for u in raw_urls.split(',') if u.strip()] or None
+            self._tronome_cache = meta_tronome.resolve(enabled, url, urls=urls)
         return self._tronome_cache
 
     def _meta_tronome_active(self) -> bool:

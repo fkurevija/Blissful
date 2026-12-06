@@ -101,3 +101,59 @@ def test_client_auto_down_falls_back(monkeypatch):
     assert c._meta_tronome_url(
         "https://api.discogs.com/database/search", "discogs", "/database/search"
     ) == "https://api.discogs.com/database/search"
+
+
+# --------------------------------------------------------------------------
+# (B) active-passive failover over ordered endpoints (META_TRONOME_URLS)
+# --------------------------------------------------------------------------
+
+def _reachable_only(up_urls):
+    def _r(url, timeout=5.0):
+        return url in up_urls
+    return _r
+
+
+def test_failover_prefers_primary(monkeypatch):
+    monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    monkeypatch.setattr(meta_tronome, "reachable", _reachable_only({"http://p:1"}))
+    use_proxy, base = meta_tronome.resolve(True, "http://p:1",
+                                           urls=["http://p:1", "http://s:1"])
+    assert use_proxy is True and base == "http://p:1"
+
+
+def test_failover_uses_standby_when_primary_down(monkeypatch):
+    monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    monkeypatch.setattr(meta_tronome, "reachable", _reachable_only({"http://s:1"}))
+    use_proxy, base = meta_tronome.resolve(True, "http://p:1",
+                                           urls=["http://p:1", "http://s:1"])
+    assert use_proxy is True and base == "http://s:1"
+
+
+def test_failover_both_down_falls_direct(monkeypatch):
+    monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    notices = []
+    monkeypatch.setattr(meta_tronome, "reachable", lambda url, timeout=5.0: False)
+    use_proxy, base = meta_tronome.resolve(True, "http://p:1", notify=notices.append,
+                                           urls=["http://p:1", "http://s:1"])
+    assert use_proxy is False and base == ""
+    assert len(notices) == 1 and "unreachable" in notices[0]
+
+
+def test_single_explicit_not_probed(monkeypatch):
+    # (A) default: a single explicit endpoint is not probed and does not failover.
+    monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    def boom(*a, **k):
+        raise AssertionError("single explicit endpoint must not probe")
+    monkeypatch.setattr(meta_tronome, "reachable", boom)
+    use_proxy, base = meta_tronome.resolve(True, "http://p:1")
+    assert use_proxy is True and base == "http://p:1"
+
+
+def test_client_failover_via_config(monkeypatch):
+    monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    monkeypatch.setattr(meta_tronome, "reachable", _reachable_only({"http://s:1"}))
+    c = DiscogsClient({"meta_tronome_enabled": True, "meta_tronome_url": "http://p:1",
+                       "meta_tronome_urls": "http://p:1,http://s:1"})
+    assert c._meta_tronome_active() is True
+    assert c._meta_tronome_url("https://api.discogs.com/database/search", "discogs",
+                              "/database/search") == "http://s:1/proxy/discogs/database/search"
