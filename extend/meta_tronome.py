@@ -32,6 +32,18 @@ _TIMEOUT = 5.0
 _USER_AGENT = "Blissful/1.0"
 
 
+def api_key_header() -> dict:
+    """Return the ``X-API-Key`` header for a meta-tronome proxy request.
+
+    Only present when the operator configured ``META_TRONOME_API_KEY``. Callers
+    send it on proxied requests so the server can authenticate them. It uses a
+    dedicated header (not ``Authorization``) so it can coexist with upstream
+    credentials such as a Discogs token, which the proxy supplies on its own.
+    """
+    key = os.environ.get("META_TRONOME_API_KEY", "").strip()
+    return {"X-API-Key": key} if key else {}
+
+
 def probe(url, timeout=_TIMEOUT):
     """Return ``(ok, message)`` after probing ``url`` for a meta-tronome instance.
 
