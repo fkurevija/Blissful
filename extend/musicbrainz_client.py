@@ -113,10 +113,11 @@ class MusicBrainzClient:
         url = self._meta_tronome_url(_SEARCH_URL, 'musicbrainz', '/recording')
         if not proxy:
             self._rate_limiter.acquire(_MB_SERVICE)
+        headers = {'User-Agent': self._user_agent()}
+        if proxy:
+            headers.update(meta_tronome.api_key_header())
         try:
-            response = requests.get(
-                url, params=params,
-                headers={'User-Agent': self._user_agent()}, timeout=_TIMEOUT)
+            response = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
         except Exception as exc:
             logger.debug('MusicBrainz search failed: %s', type(exc).__name__)
             return None

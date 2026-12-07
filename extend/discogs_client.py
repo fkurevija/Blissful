@@ -136,6 +136,8 @@ class DiscogsClient:
             headers['Authorization'] = 'Discogs key=%s, secret=%s' % (key, secret)
 
         proxy = self._meta_tronome_active()
+        if proxy:
+            headers.update(meta_tronome.api_key_header())
         url = self._meta_tronome_url(_SEARCH_URL, 'discogs', '/database/search')
         if not proxy:
             self._rate_limiter.acquire(_DG_SERVICE)

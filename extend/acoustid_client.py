@@ -180,6 +180,8 @@ class AcoustIDClient:
         }
 
         proxy = self._meta_tronome_active()
+        if proxy:
+            headers.update(meta_tronome.api_key_header())
         url = self._meta_tronome_url(_LOOKUP_URL, 'acoustid', '/v2/lookup')
         if not proxy:
             self._rate_limiter.acquire(_AC_SERVICE)
