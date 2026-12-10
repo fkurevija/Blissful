@@ -87,6 +87,8 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         user_id = result.get("user_id")
         if user_id is not None:
             session["provider_user_id"] = str(user_id)
+        else:
+            session.pop("provider_user_id", None)
         session["provider"] = provider
         return True
 

@@ -35,6 +35,20 @@ class _AuthManager:
         }
 
 
+class _AuthManagerFirstThenNoId:
+    def __init__(self):
+        self.calls = 0
+
+    def authenticate_jellyfin(self, username, password):
+        self.calls += 1
+        return {
+            'success': True,
+            'username': 'verified-user',
+            'user_id': '42' if self.calls == 1 else None,
+            'status_code': 200,
+        }
+
+
 class _RequestManager:
     def __init__(self):
         self.calls = []
@@ -44,7 +58,7 @@ class _RequestManager:
         return {'success': True}
 
 
-def _app(tmp_path):
+def _app(tmp_path, auth_manager=None):
     cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
     app = Flask(__name__, template_folder=str(APP_DIR / 'templates'))
     install_auth(app, cfg)
@@ -56,7 +70,7 @@ def _app(tmp_path):
         download_manager=_Stub(),
         audio_converter=_Stub(),
         source_manager=_Stub(),
-        auth_manager=_AuthManager(),
+        auth_manager=auth_manager or _AuthManager(),
         request_manager=requests,
         album_manager=_Stub(),
         track_manager=_Stub(),
@@ -126,6 +140,29 @@ def test_request_logout_clears_provider_identity(tmp_path):
         )
     assert response.status_code == 403
     assert len(requests.calls) == 1
+
+
+def test_request_logout_clears_stale_provider_user_id(tmp_path):
+    app, requests = _app(tmp_path, _AuthManagerFirstThenNoId())
+    with app.test_client() as client:
+        first = client.post(
+            '/api/auth/jellyfin',
+            json={'username': 'real', 'password': 'pw'},
+            headers={'X-Blissful-Token': TOKEN},
+        )
+        assert first.status_code == 200
+        with client.session_transaction() as sess:
+            assert sess.get('provider_user_id') == '42'
+
+        second = client.post(
+            '/api/auth/jellyfin',
+            json={'username': 'real', 'password': 'pw'},
+            headers={'X-Blissful-Token': TOKEN},
+        )
+        assert second.status_code == 200
+        with client.session_transaction() as sess:
+            assert sess.get('provider_user') == 'verified-user'
+            assert 'provider_user_id' not in sess
 
 
 def test_request_page_logout_calls_server_logout():
