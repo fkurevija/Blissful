@@ -230,7 +230,7 @@ Commands run on the working tree (Windows, `py -3.11`):
 py -3.11 -m pytest -q
 ```
 
-Final result: **239 passed, 2 skipped on Windows** (both skips are Windows-only POSIX permission/symlink tests); Linux CI reports **239 passed**. The new regression file is `tests/test_security_review.py`; it covers token/session/login behavior, config permissions, allowed-root configuration and traversal, short tokens, docs path handling, and login response token leakage.
+Final result: **239 passed, 2 skipped on Windows** (both skips are Windows-only POSIX permission/symlink tests); Linux CI reports **241 passed**. The new regression file is `tests/test_security_review.py`; it covers token/session/login behavior, config permissions, allowed-root configuration and traversal, short tokens, docs path handling, and login response token leakage.
 
 Manual checks performed:
 
