@@ -3,7 +3,7 @@ API Routes for Blissful
 Defines all Flask routes and integrates with manager classes
 """
 
-from flask import request, jsonify, render_template, Response
+from flask import request, jsonify, render_template, Response, session
 import logging
 import os
 
@@ -69,6 +69,26 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             return str(exc)
         return None
 
+
+    def _remember_provider_user(result, provider):
+        """Store the provider-verified user in this session.
+
+        The request page must not be able to choose its username: the
+        server authenticates the provider credentials and remembers the
+        resulting identity. Only the display name/id is stored, never a
+        provider password or access token.
+        """
+        if not isinstance(result, dict) or not result.get("success"):
+            return False
+        username = result.get("username")
+        if not username:
+            return False
+        session["provider_user"] = str(username)
+        user_id = result.get("user_id")
+        if user_id is not None:
+            session["provider_user_id"] = str(user_id)
+        session["provider"] = provider
+        return True
 
     # ==================== PAGE ROUTES ====================
     
@@ -229,6 +249,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         
         result = auth_manager.authenticate_jellyfin(username, password)
         if isinstance(result, dict):
+            _remember_provider_user(result, "jellyfin")
             result.pop('access_token', None)
         status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
@@ -244,6 +265,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         
         result = auth_manager.authenticate_emby(username, password)
         if isinstance(result, dict):
+            _remember_provider_user(result, "emby")
             result.pop('access_token', None)
         status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
@@ -259,6 +281,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         
         result = auth_manager.authenticate_plex(username, password)
         if isinstance(result, dict):
+            _remember_provider_user(result, "plex")
             result.pop('access_token', None)
         status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
@@ -284,7 +307,13 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         data = request.json
         artist_data = data.get('artist')
         monitored = data.get('monitored', False)
-        username = data.get('username', 'Anonymous')
+        # Never trust a client-supplied username. The provider login
+        # above authenticated the user and stored their verified identity
+        # in this server-side session.
+        username = session.get('provider_user')
+        if not username:
+            return jsonify({'success': False,
+                            'error': 'Provider login required'}), 403
         
         result = request_manager.add_artist_request(artist_data, username, monitored)
         return jsonify(result)
