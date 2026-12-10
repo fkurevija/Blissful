@@ -101,3 +101,35 @@ def test_request_uses_provider_identity_not_client_username(tmp_path):
     _, username, monitored = requests.calls[0]
     assert username == 'verified-user'
     assert monitored is False
+
+
+def test_request_logout_clears_provider_identity(tmp_path):
+    app, requests = _app(tmp_path)
+    with app.test_client() as client:
+        login = client.post(
+            '/api/auth/jellyfin',
+            json={'username': 'real', 'password': 'pw'},
+            headers={'X-Blissful-Token': TOKEN},
+        )
+        assert login.status_code == 200
+        assert client.post(
+            '/api/request/add',
+            json={'artist': {'artistName': 'Someone'}, 'monitored': False},
+        ).status_code == 200
+
+        logout = client.post('/api/request/logout')
+        assert logout.status_code == 200
+
+        response = client.post(
+            '/api/request/add',
+            json={'artist': {'artistName': 'Someone'}, 'monitored': False},
+        )
+    assert response.status_code == 403
+    assert len(requests.calls) == 1
+
+
+def test_request_page_logout_calls_server_logout():
+    template = (APP_DIR / 'templates/request.html').read_text(encoding='utf-8')
+    start = template.index('async function logout()')
+    end = template.index('function handleSearchKeypress', start)
+    assert "/api/request/logout" in template[start:end]

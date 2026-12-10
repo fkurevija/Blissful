@@ -301,6 +301,19 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         result = request_manager.search_artists(term)
         return jsonify(result)
     
+    @app.route('/api/request/logout', methods=['POST'])
+    def logout_request():
+        """Clear the provider identity bound to this session.
+
+        Keeps the Blissful session/cookie intact so logging out of the request
+        page does not log the user out of the rest of the UI. /api/request/add
+        rejects requests once provider_user is gone.
+        """
+        session.pop("provider_user", None)
+        session.pop("provider_user_id", None)
+        session.pop("provider", None)
+        return jsonify({'success': True})
+
     @app.route('/api/request/add', methods=['POST'])
     def add_artist_request():
         """Add an artist to Lidarr"""

@@ -70,7 +70,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** Removed `api_token` from both page templates and the userscript's token handling; added `static/js/auth.js` which posts the token once to `/api/login` and uses the session cookie for same-origin `/api/` calls. `extend/auth.py` provides the session helpers; `extend/auth_manager.py` no longer returns provider `access_token` in login responses. `/userscript` now requires the API token or a logged-in session. Legacy `blissful_auth` entries containing `access_token` are discarded rather than reused.
 
-**Verification.** `tests/test_security_review.py` covers pages not containing the token, `/api/login` success/failure, session cookie attributes, logout and subsequent 401, and login responses not echoing provider tokens. Full suite: **261 passed, 3 skipped** after the final test additions (the skips are Windows-only permission/symlink tests). If you have an old userscript, revoke the token, set a new one, and reinstall the userscript from the Blissful UI.
+**Verification.** `tests/test_security_review.py` covers pages not containing the token, `/api/login` success/failure, session cookie attributes, logout and subsequent 401, and login responses not echoing provider tokens. Full suite: **263 passed, 3 skipped** after the final test additions (the skips are Windows-only permission/symlink tests). If you have an old userscript, revoke the token, set a new one, and reinstall the userscript from the Blissful UI.
 
 **Note.** The userscript still embeds the token because it must call Blissful from the Lidarr origin. That is deliberate; protect the token as you would any script that runs with Blissful API access. `/userscript` is no longer a public, tokenless download URL.
 
@@ -112,7 +112,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** `MIN_AUTH_TOKEN_LENGTH = 32`; `Blissful.py` refuses to start if the configured token is too short; `token_is_valid()` rejects short tokens per request. Config saves reject a downgrade to a short/empty token when one exists, keep the existing value when the UI sends a keep-existing marker, and write to a `0600` temp file with `fsync` and `os.replace` (cleanup on failure). Config writes strip env-sourced keys. `ConfigManager.save_config` returns false/blocks on invalid state. The tools UI now says 32+ and cannot clear an enabled token. The startup guard prevents a short token from being "fixed" by a runtime fallback.
 
-**Verification.** `tests/test_security_review.py` covers short-token rejection at request time, config save rejection of short/cleared tokens, session invalidation after token rotation, and config file permissions (`0600` on POSIX; the test is skipped on Windows). Full suite: **261 passed, 3 skipped** after the final test additions. On Windows the permission and symlink assertions are skipped because `chmod`/symlink creation need platform support; treat Windows config permissions as a platform limitation and use a protected profile/ACL if required.
+**Verification.** `tests/test_security_review.py` covers short-token rejection at request time, config save rejection of short/cleared tokens, session invalidation after token rotation, and config file permissions (`0600` on POSIX; the test is skipped on Windows). Full suite: **263 passed, 3 skipped** after the final test additions. On Windows the permission and symlink assertions are skipped because `chmod`/symlink creation need platform support; treat Windows config permissions as a platform limitation and use a protected profile/ACL if required.
 
 **Migration.** If your config has a short token, the app will refuse to start. Set a new 32+ character token (or disable auth if you truly accept that) in `config.json`/environment before restarting. Existing session cookies are invalidated by the new secret/token rotation; log in again.
 
@@ -184,7 +184,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** Flat filenames only, explicit `..`/separator/NUL rejection, candidate resolution under `docs/` and a `docs/guides` that resolves to a real child of `docs/` (plus repo-root README), symlink containment, and generic error responses. The route still requires the API token/session like other `/api/` routes.
 
-**Verification.** `tests/test_security_review.py` covers README 200, missing 404 without path leak, token gating, and rejection of a `docs/guides` symlink escape (POSIX-only; skipped on Windows). Full suite: **261 passed, 3 skipped** (two POSIX-only, one Windows-only).
+**Verification.** `tests/test_security_review.py` covers README 200, missing 404 without path leak, token gating, and rejection of a `docs/guides` symlink escape (POSIX-only; skipped on Windows). Full suite: **263 passed, 3 skipped** (two POSIX-only, one Windows-only).
 
 ## Follow-up hardening status (2026-12-10)
 
@@ -226,7 +226,7 @@ Added `tests/test_windows_acl.py`, which writes config through `ConfigManager.sa
 
 ### S-20 — Default auth off (Low, operational; default intentionally unchanged)
 
-`auth_token` still defaults to empty for trusted-LAN deployments. Startup now logs a clear warning when auth is disabled and supports `BLISSFUL_REQUIRE_AUTH=*** to refuse to start without a token. Enable a 32+ token and HTTPS/reverse-proxy authentication before exposing Blissful beyond the LAN/VPN. This is an operational control, not a change to the default.
+`auth_token` still defaults to empty for trusted-LAN deployments. Startup now logs a clear warning when auth is disabled and supports `BLISSFUL_REQUIRE_AUTH=1` to refuse to start without a token. Enable a 32+ token and HTTPS/reverse-proxy authentication before exposing Blissful beyond the LAN/VPN. This is an operational control, not a change to the default.
 
 ## Verification
 
@@ -236,7 +236,7 @@ Commands run on the working tree (Windows, `py -3.11`):
 py -3.11 -m pytest -q
 ```
 
-Final result: **261 passed, 3 skipped on Windows** (the skips are the two POSIX-only permission/symlink tests and the Windows-only secret-mode chmod assertion; the new Windows ACL test passes on Windows). Linux CI should report **263 passed, 1 skipped** (the Windows ACL test). Regression coverage now includes `tests/test_security_review.py`, `tests/test_login_throttle.py`, `tests/test_request_provider_identity.py`, `tests/test_session_secret.py`, `tests/test_cookie_crypto.py`, and `tests/test_windows_acl.py`.
+Final result: **263 passed, 3 skipped on Windows** (the skips are the two POSIX-only permission/symlink tests and the Windows-only secret-mode chmod assertion; the new Windows ACL test passes on Windows). Linux CI should report **263 passed, 1 skipped** (the Windows ACL test). Regression coverage now includes `tests/test_security_review.py`, `tests/test_login_throttle.py`, `tests/test_request_provider_identity.py`, `tests/test_session_secret.py`, `tests/test_cookie_crypto.py`, and `tests/test_windows_acl.py`.
 
 Manual checks performed:
 
@@ -263,7 +263,7 @@ Manual checks performed:
 5. If your library is outside the configured allowed roots (defaults `/downloads` and `/media/Music`), add the exact root(s) via the UI, `allowed_target_roots`, or a path mapping; do not remove the allowlist.
 6. Set `BLISSFUL_COOKIE_SECURE=1` when the UI is served over HTTPS; keep it off for plain HTTP or the browser will drop the session cookie.
 7. A persistent session key is created automatically as `0600 .secret_key` beside the config when needed. For multi-host deployments, share it (or set `SECRET_KEY`/`FLASK_SECRET_KEY`); losing it invalidates sessions.
-8. Set `BLISSFUL_REQUIRE_AUTH=*** to refuse to start without an auth token, and enable a 32+ token plus HTTPS/reverse-proxy authentication before exposing Blissful beyond the LAN/VPN.
+8. Set `BLISSFUL_REQUIRE_AUTH=1` to refuse to start without an auth token, and enable a 32+ token plus HTTPS/reverse-proxy authentication before exposing Blissful beyond the LAN/VPN.
 9. `pip-audit` runs in CI; still run Trivy/Grype/image scanning and pin base/sidecar digests before release.
 10. Back up `.cookies.key` (or keep `BLISSFUL_COOKIE_KEY` stable). Losing the key makes encrypted `youtube_cookies` undecryptable; the app will not silently re-key them.
 
