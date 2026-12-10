@@ -38,7 +38,10 @@ jobs:
           echo "$RUNNER_TEMP/pyshim" >> "$GITHUB_PATH"
 
       - name: Install Python dependencies
-        run: py -3.11 -m pip install -r requirements.txt pytest
+        run: py -3.11 -m pip install -r requirements.txt pytest pip-audit
+
+      - name: Dependency audit
+        run: py -3.11 -m pip_audit -r requirements.txt
 
       - name: Check JavaScript syntax
         run: |

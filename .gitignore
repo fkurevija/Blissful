@@ -388,6 +388,8 @@ config.json
 test_config.json
 .secret_key
 *.secret_key
+.cookies.key
+*.cookies.key
 
 # Downloads
 downloads/

@@ -97,6 +97,18 @@ if _token and len(_token) < MIN_AUTH_TOKEN_LENGTH:
         MIN_AUTH_TOKEN_LENGTH,
     )
     sys.exit(1)
+if os.environ.get('BLISSFUL_REQUIRE_AUTH', '').strip().lower() in ('1', 'true', 'yes', 'on') and not _token:
+    logger.critical(
+        'BLISSFUL_REQUIRE_AUTH is enabled but auth_token is empty; '
+        'refusing to start an unauthenticated API.'
+    )
+    sys.exit(1)
+if not _token:
+    logger.warning(
+        'AUTH DISABLED: /api/* is open to the network. Set a 32+ character '
+        'auth_token/BLISSFUL_AUTH_TOKEN, or set BLISSFUL_REQUIRE_AUTH=1 '
+        'to refuse to start without authentication.'
+    )
 spotify_client = SpotifyClient(config_manager)
 discogs_client = DiscogsClient(config_manager)
 acoustid_client = AcoustIDClient(config_manager)

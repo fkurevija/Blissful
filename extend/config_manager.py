@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, Any
 
 from extend.state_guard import StateGuard
+from extend.cookie_crypto import CookieBox, PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,9 @@ class ConfigManager:
         # A corrupt config file is quarantined before it is ever overwritten;
         # writes stay blocked until acknowledge() is called.
         self._state_guard = StateGuard()
+        self._cookie_box = None
         self.config = self._load_config()
+        self._migrate_cookies()
     
     def _load_config(self) -> Dict[str, Any]:
         """
@@ -286,6 +289,94 @@ class ConfigManager:
             logger.critical('Invalid BLISSFUL_ALLOWED_TARGET_ROOTS: %s', exc)
             return ['']
 
+    def _ensure_cookie_box(self, value=None):
+        if self._cookie_box is not None:
+            return self._cookie_box
+        if value is None:
+            value = self.config.get("youtube_cookies", "")
+        if not value:
+            return None
+        try:
+            self._cookie_box = CookieBox.load(
+                self.config_file,
+                has_value=True,
+                allow_generate=not str(value).startswith(PREFIX),
+            )
+        except Exception as exc:
+            logger.critical("Could not load YouTube cookie key: %s", exc)
+            return None
+        return self._cookie_box
+
+    def _migrate_cookies(self) -> None:
+        """Decrypt existing cookies and persist plaintext ones encrypted."""
+        raw = self.config.get("youtube_cookies", "")
+        if not isinstance(raw, str) or not raw:
+            return
+        try:
+            box = CookieBox.load(
+                self.config_file,
+                has_value=True,
+                allow_generate=not raw.startswith(PREFIX),
+            )
+        except Exception as exc:
+            logger.critical("Could not load YouTube cookie key: %s", exc)
+            # Fail closed: an unreadable/invalid key must not leave
+            # plaintext cookies on disk or silently re-key them.
+            raise ValueError("Unable to load YouTube cookie key") from exc
+        if box is None:
+            logger.critical("Encrypted youtube_cookies found without a key; clearing")
+            self.config["youtube_cookies"] = ""
+            return
+        self._cookie_box = box
+        if raw.startswith(PREFIX):
+            try:
+                self.config["youtube_cookies"] = box.decrypt(raw)
+            except Exception as exc:
+                logger.critical("Could not decrypt youtube_cookies: %s", exc)
+                self.config["youtube_cookies"] = ""
+            return
+        # Plaintext (legacy) value: keep it in memory, write an encrypted
+        # copy to disk.
+        try:
+            self._write_config_disk(self.config, encrypt_cookies=True)
+        except Exception as exc:
+            logger.error("Could not persist encrypted youtube_cookies: %s", exc)
+
+    def _write_config_disk(self, config: Dict[str, Any], *,
+                           encrypt_cookies: bool = True) -> None:
+        """Write config atomically, encrypting cookies when requested."""
+        to_disk = dict(config)
+        if encrypt_cookies and self._cookie_box is not None:
+            value = to_disk.get("youtube_cookies", "")
+            if value:
+                to_disk["youtube_cookies"] = self._cookie_box.encrypt(str(value))
+        # Environment-sourced secrets are authoritative at runtime and
+        # must never be persisted to disk.
+        for key in self._env_keys:
+            to_disk.pop(key, None)
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        # config.json contains API keys, tokens and YouTube cookies. Write
+        # atomically and owner-only so a partial write cannot replace a
+        # good config and the file cannot be world-readable.
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=self.config_file.name + ".", suffix=".tmp",
+            dir=str(self.config_file.parent)
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(to_disk, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, self.config_file)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except FileNotFoundError:
+                    pass
+
     def save_config(self, config: Dict[str, Any]) -> bool:
         """Save configuration atomically with owner-only permissions."""
         if not self._state_guard.can_write():
@@ -306,34 +397,13 @@ class ConfigManager:
         try:
             validated_config = self._validate_config(config)
 
-            # Environment-sourced secrets are authoritative at runtime and
-            # must never be persisted to disk.
-            to_disk = dict(validated_config)
-            for key in self._env_keys:
-                to_disk.pop(key, None)
-
-            self.config_file.parent.mkdir(parents=True, exist_ok=True)
-            # config.json contains API keys, tokens and YouTube cookies. Write
-            # atomically and owner-only so a partial write cannot replace a
-            # good config and the file cannot be world-readable.
-            fd, tmp_path = tempfile.mkstemp(
-                prefix=self.config_file.name + '.', suffix='.tmp',
-                dir=str(self.config_file.parent)
-            )
-            try:
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                    json.dump(to_disk, f, indent=2)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.chmod(tmp_path, 0o600)
-                os.replace(tmp_path, self.config_file)
-                tmp_path = None
-            finally:
-                if tmp_path is not None:
-                    try:
-                        os.unlink(tmp_path)
-                    except FileNotFoundError:
-                        pass
+            if validated_config.get('youtube_cookies'):
+                if self._ensure_cookie_box(
+                        validated_config.get('youtube_cookies')) is None:
+                    logger.error(
+                        'Refusing save: no YouTube cookie key available')
+                    return False
+            self._write_config_disk(validated_config)
 
             # Update in-memory config (env values stay authoritative).
             self.config = validated_config
