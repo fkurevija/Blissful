@@ -1,4 +1,4 @@
-"""
+﻿"""
 API Routes for Blissful
 Defines all Flask routes and integrates with manager classes
 """
@@ -6,7 +6,8 @@ Defines all Flask routes and integrates with manager classes
 from flask import request, jsonify, render_template, Response
 import logging
 
-from .auth import get_token
+from .auth import (is_enabled, login_with_token, logout_session,
+                   session_authenticated, token_is_valid, is_same_origin_request)
 from . import meta_tronome
 from .youtube_login import YouTubeLoginService
 
@@ -37,18 +38,38 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     """
     
     youtube_login = YouTubeLoginService()
+    def _json_object():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return None
+        return data
+
+    def _validate_target_path(value):
+        """Reject client-supplied destinations outside the download roots."""
+        if not value:
+            return None
+        resolver = getattr(download_manager, 'resolve_target_path', None)
+        if not callable(resolver):
+            return None
+        mapping = config_manager.get_config().get('lidarr_path_mapping') or {}
+        try:
+            resolver(str(value), mapping)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
 
     # ==================== PAGE ROUTES ====================
     
     @app.route('/')
     def index():
         """Serve the configuration web interface"""
-        return render_template('index.html', api_token=get_token(config_manager))
+        return render_template('index.html')
     
     @app.route('/request')
     def request_page():
         """Serve the music request page"""
-        return render_template('request.html', api_token=get_token(config_manager))
+        return render_template('request.html')
     
     # ==================== HEALTH & CONFIG ====================
     
@@ -75,7 +96,34 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         except Exception as exc:
             logger.debug("Lidarr health probe failed: %s", exc)
         return jsonify(health)
-    
+
+    @app.route('/api/auth/status', methods=['GET'])
+    def auth_status():
+        """Public status used by the UI to decide whether to show the gate."""
+        required = is_enabled(config_manager)
+        authenticated = bool(
+            token_is_valid(config_manager)
+            or (session_authenticated(config_manager) and is_same_origin_request())
+        )
+        return jsonify({'success': True, 'required': required,
+                        'authenticated': authenticated})
+
+    @app.route('/api/login', methods=['POST'])
+    def login():
+        """Exchange the API token for a signed session cookie."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        if login_with_token(data.get('token'), config_manager):
+            return jsonify({'success': True})
+        # Deliberately identical for missing, malformed and wrong tokens.
+        return jsonify({'success': False, 'error': 'Invalid or missing API token'}), 401
+
+    @app.route('/api/logout', methods=['POST'])
+    def logout():
+        logout_session()
+        return jsonify({'success': True})
+
     @app.route('/api/youtube/login/status', methods=['GET'])
     def youtube_login_status():
         """Report whether the optional browser login sidecar is usable."""
@@ -123,7 +171,13 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     def save_config():
         """Merge the submitted fields over saved configuration and persist."""
         try:
-            data = request.json or {}
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            validator = getattr(config_manager, 'validate_submission', None)
+            validation_error = validator(data) if callable(validator) else None
+            if validation_error:
+                return jsonify({'success': False, 'error': validation_error}), 400
             merged = config_manager.get_config()
             merged.update(data)
             valid, error = meta_tronome.validate(
@@ -135,41 +189,54 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             return jsonify({'success': True, 'message': 'Configuration saved successfully'})
         except Exception as e:
             logger.error(f"Error saving configuration: {e}")
-            return jsonify({'success': False, 'error': str(e)}), 500
+            # Do not echo exception details; they can expose paths/config.
+            return jsonify({'success': False, 'error': 'Could not save configuration'}), 500
     
     # ==================== AUTHENTICATION ROUTES ====================
     
     @app.route('/api/auth/jellyfin', methods=['POST'])
     def auth_jellyfin():
         """Authenticate with Jellyfin"""
-        data = request.json
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
         username = data.get('username')
         password = data.get('password')
         
         result = auth_manager.authenticate_jellyfin(username, password)
-        status_code = result.pop('status_code', 200)
+        if isinstance(result, dict):
+            result.pop('access_token', None)
+        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
     
     @app.route('/api/auth/emby', methods=['POST'])
     def auth_emby():
         """Authenticate with Emby"""
-        data = request.json
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
         username = data.get('username')
         password = data.get('password')
         
         result = auth_manager.authenticate_emby(username, password)
-        status_code = result.pop('status_code', 200)
+        if isinstance(result, dict):
+            result.pop('access_token', None)
+        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
     
     @app.route('/api/auth/plex', methods=['POST'])
     def auth_plex():
         """Authenticate with Plex"""
-        data = request.json
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
         username = data.get('username')
         password = data.get('password')
         
         result = auth_manager.authenticate_plex(username, password)
-        status_code = result.pop('status_code', 200)
+        if isinstance(result, dict):
+            result.pop('access_token', None)
+        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
     
     # ==================== REQUEST SYSTEM ROUTES ====================
@@ -219,7 +286,9 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     @app.route('/api/download-album', methods=['POST'])
     def download_album():
         """Queue only the tracks Lidarr still reports as missing."""
-        data = request.json
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
         
         required_fields = ['artist', 'album', 'tracks']
         for field in required_fields:
@@ -230,6 +299,16 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
                 }), 400
         
         tracks = data.get('tracks', [])
+        if not isinstance(tracks, list) or not all(isinstance(track, dict) for track in tracks):
+            return jsonify({'success': False, 'error': 'tracks must be an array of objects'}), 400
+        target_error = _validate_target_path(data.get('target_path'))
+        if target_error:
+            return jsonify({'success': False, 'error': target_error}), 400
+        for track in tracks:
+            if isinstance(track, dict):
+                track_error = _validate_target_path(track.get('target_path'))
+                if track_error:
+                    return jsonify({'success': False, 'error': track_error}), 400
         album_id = data.get('album_id')
         skipped_existing = 0
         if album_id and tracks:
@@ -440,7 +519,12 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         """
         if not job_manager or not job_manager.failed_track_cache:
             return jsonify({'success': False, 'error': 'Failure cache unavailable'}), 404
-        data = request.json or {}
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        target_error = _validate_target_path(data.get('target_path'))
+        if target_error:
+            return jsonify({'success': False, 'error': target_error}), 400
         album_id = data.get('album_id')
         track_title = str(data.get('track_title') or '').strip()
         if not track_title:
@@ -486,8 +570,15 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         """Accept a Lidarr webhook and enqueue the album it refers to."""
         if not job_manager:
             return jsonify({'success': False, 'error': 'Job queue unavailable'}), 404
-        data = request.json or {}
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        target_error = _validate_target_path(data.get('path'))
+        if target_error:
+            return jsonify({'success': False, 'error': target_error}), 400
         tracks = data.get('tracks') or []
+        if not isinstance(tracks, list) or not all(isinstance(track, dict) for track in tracks):
+            return jsonify({'success': False, 'error': 'tracks must be an array of objects'}), 400
         payload = {
             'artist': (data.get('artist') or {}).get('artistName') or data.get('artistName', ''),
             'album': data.get('album') or data.get('albumTitle', ''),
@@ -507,7 +598,13 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     def download_track():
         """Download a track based on metadata — enqueues as a job so it appears
         in the job table like any other Blissful download."""
-        data = request.json
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+
+        target_error = _validate_target_path(data.get('target_path'))
+        if target_error:
+            return jsonify({'success': False, 'error': target_error}), 400
 
         # Validate required fields
         required_fields = ['artist', 'title']
@@ -566,36 +663,45 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     def test_lidarr_connection():
         """Test Lidarr connection without ever returning the API key."""
         try:
-            client, error = _lidarr_from_request(request.json or {})
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            client, error = _lidarr_from_request(data)
             if error:
                 return jsonify({'success': False, 'error': error}), 400
             return jsonify(client.test_connection())
-        except Exception as e:
-            logger.error(f"Error testing Lidarr connection: {e}")
-            return jsonify({'success': False, 'error': str(e)}), 500
+        except Exception:
+            logger.exception("Error testing Lidarr connection")
+            return jsonify({'success': False, 'error': 'Unable to test Lidarr connection'}), 500
     
     @app.route('/api/test-meta-tronome', methods=['POST'])
     def test_meta_tronome():
         """Test a meta-tronome proxy URL without persisting it."""
         try:
-            url = (request.json or {}).get('url', '')
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            url = data.get('url', '')
             ok, message = meta_tronome.probe(url)
             if ok:
                 return jsonify({'success': True, 'message': message})
             return jsonify({'success': False, 'error': message}), 400
-        except Exception as e:
-            logger.error(f"Error testing meta-tronome: {e}")
-            return jsonify({'success': False, 'error': str(e)}), 500
+        except Exception:
+            logger.exception("Error testing meta-tronome")
+            return jsonify({'success': False, 'error': 'Unable to test meta-tronome'}), 500
 
     @app.route('/api/lidarr-paths', methods=['POST'])
     def get_lidarr_paths():
         """Get root folders from Lidarr for path mapping"""
         try:
-            client, error = _lidarr_from_request(request.json or {})
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            client, error = _lidarr_from_request(data)
             if error:
                 return jsonify({'success': False, 'error': error}), 400
             lidarr = client
-            
+
             status = lidarr.test_connection()
             if not status.get('success'):
                 return jsonify(status), 400
@@ -613,9 +719,9 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
                     'error': 'No root folders found in Lidarr'
                 })
                 
-        except Exception as e:
-            logger.error(f"Error getting Lidarr paths: {e}")
-            return jsonify({'success': False, 'error': str(e)}), 500
+        except Exception:
+            logger.exception("Error getting Lidarr paths")
+            return jsonify({'success': False, 'error': 'Unable to get Lidarr paths'}), 500
     
     # ==================== WANTED SEARCH / STALE CLEANUP ====================
 
@@ -797,40 +903,61 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     
     @app.route('/api/docs/<doc_name>', methods=['GET'])
     def get_documentation(doc_name):
-        """Serve markdown documentation files"""
-        import os
-        
-        # Sanitize filename
+        """Serve markdown documentation files."""
+        from pathlib import Path
+
+        # Only flat file names are accepted; reject separators/dot segments
+        # before building paths. This is defense in depth for encoded payloads.
         safe_name = doc_name.replace('..', '').replace('/', '').replace('\\', '')
-        
-        # Try to read the markdown file (docs/ root, then docs/guides/).
-        # "README" falls back to the repo-root README.md (canonical overview).
-        candidates = [os.path.join('docs', f'{safe_name}.md'),
-                      os.path.join('docs', 'guides', f'{safe_name}.md')]
-        if safe_name == 'README':
-            candidates.append('README.md')
-        docs_path = next((c for c in candidates if os.path.exists(c)), None)
-        
-        if not docs_path:
-            return jsonify({
-                'success': False,
-                'error': f'Documentation file not found: {safe_name}.md'
-            }), 404
-        
+        if (not safe_name or safe_name in ('.', '..')
+                or '\x00' in safe_name or '/' in safe_name or '\\' in safe_name):
+            return jsonify({'success': False, 'error': 'Documentation file not found'}), 404
+
+        docs_root = Path('docs').resolve()
+        # Only accept docs/guides when it resolves to a real child of docs/.
+        # Otherwise a planted symlink could widen the allowed parents and turn
+        # the docs endpoint into a read oracle for files outside the tree.
+        guides_dir = docs_root / 'guides'
         try:
-            with open(docs_path, 'r', encoding='utf-8') as f:
-                content = f.read()
-            
+            guides_resolved = guides_dir.resolve(strict=False)
+        except (OSError, RuntimeError):
+            guides_resolved = None
+        allowed_parents = {docs_root}
+        if (guides_resolved is not None
+                and guides_resolved.parent == docs_root):
+            allowed_parents.add(guides_resolved)
+
+        candidates = [docs_root / f'{safe_name}.md']
+        if guides_resolved is not None and guides_resolved.parent == docs_root:
+            candidates.append(guides_resolved / f'{safe_name}.md')
+        if safe_name == 'README':
+            candidates.append(Path('README.md').resolve())
+        docs_path = None
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve(strict=False)
+            except OSError:
+                continue
+            if resolved.parent not in allowed_parents and not (
+                safe_name == 'README' and resolved.parent == Path('.').resolve()
+            ):
+                continue
+            if resolved.is_file():
+                docs_path = resolved
+                break
+
+        if not docs_path:
+            return jsonify({'success': False, 'error': 'Documentation file not found'}), 404
+
+        try:
+            content = docs_path.read_text(encoding='utf-8')
             return Response(
                 content,
                 mimetype='text/plain; charset=utf-8',
-                headers={
-                    'Cache-Control': 'public, max-age=300'  # Cache for 5 minutes
-                }
+                headers={'Cache-Control': 'public, max-age=300'}
             )
-        except Exception as e:
-            logger.error(f"Error reading documentation file {docs_path}: {e}")
-            return jsonify({
-                'success': False,
-                'error': f'Error reading file: {str(e)}'
-            }), 500
+        except Exception:
+            logger.exception("Error reading documentation file")
+            # Do not echo paths or exception text.
+            return jsonify({'success': False,
+                            'error': 'Unable to read documentation'}), 500

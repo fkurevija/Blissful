@@ -445,11 +445,19 @@ class AlbumManager:
                                 )
                             exact_target = track.get('target_path') or target_path
                             if exact_target:
-                                final_path = self.download_manager.move_to_target(
-                                    source_file=converted_file,
-                                    target_path=exact_target,
-                                    path_mapping=config.get('lidarr_path_mapping') or None,
-                                )
+                                try:
+                                    final_path = self.download_manager.move_to_target(
+                                        source_file=converted_file,
+                                        target_path=exact_target,
+                                        path_mapping=config.get('lidarr_path_mapping') or None,
+                                    )
+                                except ValueError as exc:
+                                    # A bad client/config target must not move the
+                                    # file or crash the worker; record it for retry.
+                                    track_result['error'] = f'Invalid target path: {exc}'
+                                    failures[id(track)] = track_result
+                                    next_pending.append(track)
+                                    continue
                                 track_result['file_path'] = final_path
                             else:
                                 # No explicit target path — move completed download to

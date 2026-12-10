@@ -245,6 +245,36 @@ Test Input: D:\Blissful\downloads\Metallica\Metallica\01 - Enter Sandman.mp3
 Expected Output: /music/Metallica/Metallica/01 - Enter Sandman.mp3
 ```
 
+### **Allowed Target Roots**
+
+Downloads and library writes must stay under an allowed target root. The
+bundled Docker layout defaults to `/downloads` and `/media/Music`; those are
+also used when the setting is absent.
+
+**UI:** open **Paths**, then edit **Allowed target roots** (one absolute path per line). The value is validated server-side; relative paths and `/` are rejected.
+
+**config.json:**
+```json
+"allowed_target_roots": [
+  "/downloads",
+  "/media/Music",
+  "/mnt/Storage/Music"
+]
+```
+
+**Environment** (wins over `config.json` and is not persisted):
+```yaml
+environment:
+  - BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music","/mnt/Storage/Music"]'
+```
+
+Rules:
+- Entries must be absolute, non-empty, and not the filesystem root.
+- An explicit list replaces the defaults; it does not append to them.
+- If `BLISSFUL_ALLOWED_TARGET_ROOTS` is set, the UI is still editable, but the environment value is authoritative on save/restart.
+- Add a native/custom library root explicitly. Path mapping alone does not widen the allowlist.
+- Allowing `/` or a broad parent is equivalent to removing the protection; prefer exact library roots.
+
 ---
 
 ## 🌐 Source Configuration
@@ -335,8 +365,9 @@ sidecar and let you sign in from inside the UI:
 docker compose --profile youtube-login up -d youtube-login
 ```
 
-This starts a Chrome container with a persistent profile and exposes noVNC on
-port **7900**. Click the YouTube or YouTube Music row under **Sources →
+This starts a Chrome container with a persistent profile and binds noVNC to
+host loopback on port **7900** (use an SSH tunnel or authenticated reverse
+proxy; do not expose it to the LAN). Click the YouTube or YouTube Music row under **Sources →
 Download Sources**, then **Login with YouTube** — a window opens where you
 sign in normally (2FA included). Click **Save cookies** when done; Blissful
 reads the YouTube cookies from that browser and stores them in the masked
@@ -470,6 +501,7 @@ export BLISSFUL_HOST=0.0.0.0
 export BLISSFUL_DEBUG=false        # keep debug OFF in production
 export LIDARR_URL=http://localhost:8686
 export LIDARR_API_KEY=your-key
+export BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music"]'
 ```
 
 #### **Container / yt-dlp runtime variables**
@@ -492,6 +524,7 @@ export LIDARR_API_KEY=your-key
 | `STALE_CLEANUP_REMOVE_FROM_CLIENT` | `true` | Let Lidarr remove the torrent and its data from qBittorrent when deleting a stale queue item |
 | `LIDARR_COMMAND_TIMEOUT_MINUTES` | `30` | How long to wait for a Lidarr search command to finish before falling back to Blissful |
 | `WANTED_SEARCH_TIMEOUT_MINUTES` | `10` | Legacy setting retained for compatibility; the command poll uses `LIDARR_COMMAND_TIMEOUT_MINUTES` |
+| `BLISSFUL_ALLOWED_TARGET_ROOTS` | unset (defaults `/downloads`, `/media/Music`) | JSON array of absolute download/library write roots; environment value wins over config.json and is not persisted |
 | `PREFER_BLISSFUL_FOR_WANTED` | `true` | After Lidarr search, gap-fill still-missing albums via Blissful |
 
 #### **YouTube / YouTube Music 403 configuration**
@@ -536,6 +569,10 @@ Manual configuration file:
   "lidarr_path_mapping": {
     "/app/downloads": "/music"
   },
+  "allowed_target_roots": [
+    "/downloads",
+    "/media/Music"
+  ],
   "source_priorities": [
     {"name": "YouTube Music", "search": "music.youtube.com", "enabled": true},
     {"name": "SoundCloud", "search": "soundcloud.com", "enabled": true},
@@ -562,6 +599,7 @@ services:
       - YT_DLP_HOME=/app/downloads
       - POT_PROVIDER_URL=http://blissful-pot:4416
       - LIDARR_URL=http://lidarr:8686
+      - BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music"]'
     volumes:
       - ./config.json:/app/config.json
       - ./downloads:/app/downloads
@@ -693,21 +731,31 @@ Before going live:
 
 Blissful has an **optional API token**, off by default. Set `auth_token` under
 **Tools → API Security**, or supply `BLISSFUL_AUTH_TOKEN` in the container
-environment (the environment value wins). When enabled:
+environment (the environment value wins). Use at least 32 characters; shorter
+values are rejected at startup and by `/api/config`. When enabled:
 
-- Every `/api/` route except `/api/health` requires `Authorization: Bearer ***  (or `X-Blissful-Token`), **regardless of Origin**.
-- The bundled web UI works because the token is rendered into each served page
-  and sent as `X-Blissful-Token` on every API call (it doubles as the CSRF
-  token). A page on another site cannot read it and cannot call Blissful's API.
-  The login-free health check stays public for Docker/uptime monitors.
-- The generated userscript carries the token, so reinstall it after changing
-  the token. Set `BLISSFUL_ALLOWED_ORIGINS` (comma-separated origins) if your
-  Lidarr URL is on a different host and the userscript needs CORS access.
+- The UI exchanges the token at `POST /api/login` for an HttpOnly,
+  SameSite=Lax session cookie. The token is no longer rendered into the page
+  or kept in JavaScript storage, and every `/api/` call (except `/api/health`)
+  is accepted with that session cookie for same-origin requests. Cross-origin
+  API requests still require the bearer token or `X-Blissful-Token`.
+- `GET /api/auth/status` reports whether a login is required and whether the
+  current browser session is authenticated. `POST /api/logout` clears it.
+- The generated userscript still embeds the token so it can call Lidarr from
+  the Lidarr origin, but `/userscript` now requires the API token or a logged-in
+  Blissful session. Reinstall the userscript after changing the token, and get
+  it from the Blissful UI (not a public URL). Set
+  `BLISSFUL_ALLOWED_ORIGINS` if your Lidarr URL is on a different host and the
+  userscript needs CORS access.
 - `/api/get-api-key` has been removed; the Lidarr "test connection" and path
   detection calls resolve saved keys server-side and never return them.
 
 The Flask debug server is also disabled (`debug=False`). If you expose Blissful
-beyond a LAN/VPN, enable the token and use a reverse proxy with HTTPS.
+beyond a LAN/VPN, enable the token and use a reverse proxy with HTTPS. Set
+`BLISSFUL_COOKIE_SECURE=1` when the UI is served over HTTPS so the session
+cookie is only sent on encrypted connections. Behind a plain-HTTP reverse proxy
+that terminates TLS, keep the cookie secure flag off or the browser will not
+send it.
 
 ## Download jobs (BLISS-11/13)
 

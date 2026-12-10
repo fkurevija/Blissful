@@ -162,7 +162,7 @@ def test_auth_gates_api_but_not_health(monkeypatch, tmp_path):
     from flask import Flask, jsonify
     from extend.routes import register_routes
 
-    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', 'topsecret')
+    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', 'topsecret-topsecret-topsecret-topsecret')
     cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
     app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / 'templates'))
     install_auth(app, cfg)
@@ -191,17 +191,25 @@ def test_auth_gates_api_but_not_health(monkeypatch, tmp_path):
         cross_site = {'Origin': 'https://evil.example'}
         assert client.get('/api/health').status_code == 200
         assert client.get('/api/config', headers=cross_site).status_code == 401
-        ok = dict(cross_site, Authorization='Bearer topsecret')
+        token = 'topsecret-topsecret-topsecret-topsecret'
+        ok = dict(cross_site, Authorization='Bearer ' + token)
         assert client.get('/api/config', headers=ok).status_code == 200
         assert client.post('/api/config', json={}, headers=cross_site).status_code == 401
         # Origin does not matter: same-origin API requests need the token too.
         assert client.get('/api/config', headers={'Origin': 'http://localhost'}).status_code == 401
-        token_only = {'X-Blissful-Token': 'topsecret'}
+        token_only = {'X-Blissful-Token': token}
         assert client.get('/api/config', headers=token_only).status_code == 200
-        # The token is rendered into the page so same-origin UI fetch calls work.
+        # The token is never rendered into the page; the UI uses a session cookie.
         page = client.get('/')
         assert page.status_code == 200
-        assert b'topsecret' in page.data
+        assert token.encode() not in page.data
+        assert client.post('/api/login', json={'token': 'wrong'}).status_code == 401
+        login = client.post('/api/login', json={'token': token})
+        assert login.status_code == 200
+        assert client.get('/api/config').status_code == 200
+        assert client.get('/api/auth/status').get_json()['authenticated'] is True
+        assert client.post('/api/logout').status_code == 200
+        assert client.get('/api/config').status_code == 401
 
 
 def test_job_queue_dedupe_and_retry(tmp_path):

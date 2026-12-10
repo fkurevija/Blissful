@@ -32,6 +32,16 @@ _TIMEOUT = 5.0
 _USER_AGENT = "Blissful/1.0"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so a probe cannot be redirected to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def api_key_header() -> dict:
     """Return the ``X-API-Key`` header for a meta-tronome proxy request.
 
@@ -62,7 +72,7 @@ def probe(url, timeout=_TIMEOUT):
         return False, "That URL is not valid (needs an http:// or https:// scheme)."
     try:
         req = urllib.request.Request(f"{base}{_HEALTH_PATH}", headers={"User-Agent": _USER_AGENT})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _OPENER.open(req, timeout=timeout) as resp:
             status = getattr(resp, "status", None) or resp.getcode()
             body = resp.read(4096).decode("utf-8", "ignore")
     except Exception as exc:  # noqa: BLE001 - report any failure as unreachable

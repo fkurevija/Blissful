@@ -5,6 +5,14 @@
         <p class="info-text">
             Map Lidarr's paths to your local paths if they differ (e.g., Docker containers, network shares).
         </p>
+        <div class="allowed-roots">
+            <h3>Allowed target roots</h3>
+            <p class="info-text">
+                Downloads and library moves must stay under one of these absolute paths. Leave the defaults for the bundled Docker layout, or add native/custom library roots. The filesystem root <code>/</code> is rejected.
+            </p>
+            <textarea id="allowedTargetRoots" rows="4"
+                placeholder="/downloads&#10;/media/Music"></textarea>
+        </div>
         <div class="path-mapping-actions">
             <button type="button" class="btn btn-secondary" onclick="autoPopulatePathMapping()">🔄 Auto-Detect from Lidarr</button>
             <button type="button" class="btn btn-secondary" onclick="addPathMapping()">+ Add Path Mapping</button>

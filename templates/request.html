@@ -6,7 +6,6 @@
     <title>Music Requests - Blissful</title>
     <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ static_version }}">
-    <script>window.BlissfulApiToken = {{ api_token|default('', true)|tojson }};</script>
     <style>
         .request-container {
             max-width: 1200px;
@@ -354,9 +353,9 @@
         </div>
     </div>
 
+    <script src="/static/js/auth.js"></script>
     <script>
         let currentAuthProvider = null;
-        let accessToken = null;
         let currentUsername = null;
         let requestConfig = null;
 
@@ -369,10 +368,14 @@
             const savedAuth = sessionStorage.getItem('blissful_auth');
             if (savedAuth) {
                 const auth = JSON.parse(savedAuth);
-                accessToken = auth.access_token;
-                currentUsername = auth.username;
-                currentAuthProvider = auth.provider;
-                showAuthenticatedUI();
+                // Older sessions may contain a media-server access token; it
+                // was never sent to the API, so discard it.
+                if (auth && auth.access_token) sessionStorage.removeItem('blissful_auth');
+                else {
+                    currentUsername = auth.username;
+                    currentAuthProvider = auth.provider;
+                    showAuthenticatedUI();
+                }
             }
         });
 
@@ -477,12 +480,11 @@
                 const data = await response.json();
 
                 if (data.success) {
-                    accessToken = data.access_token;
                     currentUsername = data.username;
-                    
-                    // Save to session storage
+
+                    // Only non-secret UI state is kept; the media-server
+                    // access token is not needed by the API and is not stored.
                     sessionStorage.setItem('blissful_auth', JSON.stringify({
-                        access_token: accessToken,
                         username: currentUsername,
                         provider: currentAuthProvider
                     }));
@@ -500,6 +502,10 @@
         }
 
         function showAuthenticatedUI() {
+            if (!currentUsername) {
+                showNotification('Please login first', 'error');
+                return;
+            }
             document.getElementById('auth-section').classList.add('hidden');
             document.getElementById('user-section').classList.remove('hidden');
             document.getElementById('search-section').classList.remove('hidden');
@@ -510,7 +516,6 @@
         }
 
         function logout() {
-            accessToken = null;
             currentUsername = null;
             currentAuthProvider = null;
             sessionStorage.removeItem('blissful_auth');
@@ -579,36 +584,74 @@
             const card = document.createElement('div');
             card.className = 'artist-card';
 
-            const image = artist.images && artist.images.length > 0 
-                ? artist.images[0].url 
+            const imageUrl = artist.images && artist.images.length > 0
+                ? artist.images[0].url
                 : '';
+            if (typeof imageUrl === 'string' && /^https?:\/\//i.test(imageUrl)) {
+                const image = document.createElement('img');
+                image.className = 'artist-image';
+                image.alt = String(artist.artistName || '');
+                image.loading = 'lazy';
+                image.src = imageUrl;
+                card.appendChild(image);
+            } else {
+                const placeholder = document.createElement('div');
+                placeholder.className = 'artist-image';
+                card.appendChild(placeholder);
+            }
 
-            const genres = artist.genres && artist.genres.length > 0
-                ? artist.genres.slice(0, 3).map(g => `<span class="genre-tag">${g}</span>`).join('')
-                : '<span class="genre-tag">Unknown</span>';
+            const info = document.createElement('div');
+            info.className = 'artist-info';
 
-            card.innerHTML = `
-                ${image ? `<img src="${image}" class="artist-image" alt="${artist.artistName}">` : '<div class="artist-image"></div>'}
-                <div class="artist-info">
-                    <div class="artist-name">${artist.artistName}</div>
-                    <div class="artist-details">
-                        ${artist.disambiguation ? artist.disambiguation + '<br>' : ''}
-                        ${artist.statistics ? artist.statistics.albumCount + ' albums' : 'Albums info unavailable'}
-                    </div>
-                    <div class="artist-genres">
-                        ${genres}
-                    </div>
-                    <button class="request-button" onclick='requestArtist(${JSON.stringify(artist).replace(/'/g, "&#39;")})'>
-                        ➕ Request Artist
-                    </button>
-                </div>
-            `;
+            const name = document.createElement('div');
+            name.className = 'artist-name';
+            name.textContent = String(artist.artistName || 'Unknown artist');
+            info.appendChild(name);
 
+            const details = document.createElement('div');
+            details.className = 'artist-details';
+            if (artist.disambiguation) {
+                details.appendChild(document.createTextNode(String(artist.disambiguation)));
+                details.appendChild(document.createElement('br'));
+            }
+            details.appendChild(document.createTextNode(
+                artist.statistics && artist.statistics.albumCount != null
+                    ? artist.statistics.albumCount + ' albums'
+                    : 'Albums info unavailable'
+            ));
+            info.appendChild(details);
+
+            const genres = document.createElement('div');
+            genres.className = 'artist-genres';
+            const genreList = Array.isArray(artist.genres) ? artist.genres.slice(0, 3) : [];
+            if (genreList.length === 0) {
+                const unknown = document.createElement('span');
+                unknown.className = 'genre-tag';
+                unknown.textContent = 'Unknown';
+                genres.appendChild(unknown);
+            } else {
+                genreList.forEach((genre) => {
+                    const tag = document.createElement('span');
+                    tag.className = 'genre-tag';
+                    tag.textContent = String(genre);
+                    genres.appendChild(tag);
+                });
+            }
+            info.appendChild(genres);
+
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'request-button';
+            button.textContent = '➕ Request Artist';
+            button.addEventListener('click', () => requestArtist(artist));
+            info.appendChild(button);
+
+            card.appendChild(info);
             return card;
         }
 
         async function requestArtist(artist) {
-            if (!accessToken) {
+            if (!currentUsername) {
                 showNotification('Please login first', 'error');
                 return;
             }

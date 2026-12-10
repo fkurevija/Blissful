@@ -88,7 +88,6 @@ class AuthManager:
                     
                     return {
                         'success': True,
-                        'access_token': access_token,
                         'username': user_data.get('Name'),
                         'user_id': user_data.get('Id'),
                         'status_code': 200
@@ -213,7 +212,6 @@ class AuthManager:
                     
                     return {
                         'success': True,
-                        'access_token': access_token,
                         'username': user_data.get('Name'),
                         'user_id': user_data.get('Id'),
                         'status_code': 200
@@ -432,7 +430,6 @@ class AuthManager:
                 
                 return {
                     'success': True,
-                    'access_token': user_auth_token,
                     'username': user_data.get('username'),
                     'user_id': user_data.get('id'),
                     'server_name': server_name,

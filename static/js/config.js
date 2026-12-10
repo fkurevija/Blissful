@@ -55,6 +55,8 @@ const CONFIG_FIELDS = [
     { key: 'lidarr_api_key', id: 'lidarrApiKey', type: 'secret', default: '', trim: true,
       maskedPlaceholder: 'API Key configured (enter new key to change)',
       plainPlaceholder: 'Your Lidarr API Key' },
+    { key: 'allowed_target_roots', id: 'allowedTargetRoots', type: 'list',
+      default: ['/downloads', '/media/Music'] },
     { key: 'output_format', id: 'outputFormat', type: 'select', default: 'mp3' },
     { key: 'quality', id: 'quality', type: 'select', default: '320k' },
     { key: 'normalize_audio', id: 'normalizeAudio', type: 'bool', default: false },
@@ -126,6 +128,16 @@ function loadField(desc, config, savedFlags) {
             case 'bool': el.checked = !!value; break;
             case 'boolDefaultOn': el.checked = value !== false; break;
             case 'boolFromSelect': el.value = value ? 'true' : 'false'; break;
+            case 'list':
+                if (Array.isArray(value)) {
+                    el.value = value.join('\n');
+                } else if (value !== undefined && value !== null && value !== '') {
+                    el.value = String(value);
+                } else {
+                    el.value = Array.isArray(desc.default)
+                        ? desc.default.join('\n') : String(desc.default || '');
+                }
+                break;
             case 'int':
                 el.value = (value === undefined || value === null)
                     ? String(desc.default) : String(value);
@@ -160,6 +172,9 @@ function readField(desc, savedFlags) {
         }
         case 'text':
             return desc.trim ? String(el.value).trim() : String(el.value);
+        case 'list':
+            return String(el.value || '').split(/\r?\n/)
+                .map(root => root.trim()).filter(Boolean);
         default:
             return el.value;
     }
@@ -304,6 +319,10 @@ async function saveConfiguration() {
         config.lidarr_path_mapping = getPathMappings();
         config.source_priorities = getSourcePriorities();   // state, not DOM text
         config.youtube_cookies = cfg[COOKIES_FIELD.key];
+        if (!Array.isArray(config.allowed_target_roots) || !config.allowed_target_roots.length) {
+            showNotification('Allowed target roots must contain at least one path.', 'error');
+            return;
+        }
 
         const loggable = Object.assign({}, config);
         for (const key of SECRET_KEYS) {
@@ -332,6 +351,9 @@ async function saveConfiguration() {
 
         if (data.success) {
             showNotification('✅ Configuration saved successfully!', 'success');
+            // Reload so an environment-set root list is displayed as the
+            // effective value instead of a browser-sent override.
+            await loadConfiguration();
 
             // If we saved a new API key, update the marker and clear the field.
             if (apiKeyValue) {

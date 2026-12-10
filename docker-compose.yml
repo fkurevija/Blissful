@@ -125,7 +125,9 @@ services:
       - SE_SCREEN_WIDTH=1280
       - SE_SCREEN_HEIGHT=900
     ports:
-      - "7900:7900"
+      # Bind the noVNC port to loopback only. Reach it over an SSH tunnel or a
+      # authenticated reverse proxy; do not publish it to the LAN.
+      - "127.0.0.1:7900:7900"
     networks:
       - blissful-network
     restart: unless-stopped
