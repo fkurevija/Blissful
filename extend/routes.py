@@ -5,9 +5,11 @@ Defines all Flask routes and integrates with manager classes
 
 from flask import request, jsonify, render_template, Response
 import logging
+import os
 
 from .auth import (is_enabled, login_with_token, logout_session,
                    session_authenticated, token_is_valid, is_same_origin_request)
+from .login_throttle import LoginThrottle
 from . import meta_tronome
 from .youtube_login import YouTubeLoginService
 
@@ -38,6 +40,15 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     """
     
     youtube_login = YouTubeLoginService()
+    config_file = getattr(config_manager, "config_file", None)
+    if config_file is not None:
+        throttle_db = os.environ.get("BLISSFUL_LOGIN_THROTTLE_DB") or str(
+            config_file.parent / "login_throttle.sqlite3")
+        login_throttle = LoginThrottle(throttle_db)
+    else:
+        # Test doubles that do not model ConfigManager paths: the login
+        # route simply skips throttling rather than crashing the app.
+        login_throttle = None
     def _json_object():
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -114,8 +125,21 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        if login_throttle is not None and is_enabled(config_manager):
+            key = login_throttle.client_key()
+            allowed, retry_after = login_throttle.check(key)
+            if not allowed:
+                response = jsonify({'success': False,
+                                    'error': 'Too many login attempts. Try again later.'})
+                response.status_code = 429
+                response.headers['Retry-After'] = str(retry_after)
+                return response
         if login_with_token(data.get('token'), config_manager):
+            if login_throttle is not None and is_enabled(config_manager):
+                login_throttle.reset(key)
             return jsonify({'success': True})
+        if login_throttle is not None and is_enabled(config_manager):
+            login_throttle.record_failure(key)
         # Deliberately identical for missing, malformed and wrong tokens.
         return jsonify({'success': False, 'error': 'Invalid or missing API token'}), 401
 
