@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import tempfile
+from extend.allowed_roots import DEFAULT_ALLOWED_TARGET_ROOTS, parse_allowed_roots
 from extend.config_schema import normalize_config
 from pathlib import Path
 from typing import Dict, Any
@@ -70,6 +71,7 @@ class ConfigManager:
         env_map = {
             'BLISSFUL_AUTH_TOKEN': 'auth_token',
             'LIDARR_URL': 'lidarr_url',
+            'BLISSFUL_ALLOWED_TARGET_ROOTS': 'allowed_target_roots',
             'LIDARR_API_KEY': 'lidarr_api_key',
             'WANTED_SEARCH_ENABLED': 'wanted_search_enabled',
             'STALE_CLEANUP_ENABLED': 'stale_cleanup_enabled',
@@ -115,6 +117,15 @@ class ConfigManager:
                     config[config_key] = int(value.strip())
                 except ValueError:
                     pass
+            elif config_key == 'allowed_target_roots':
+                try:
+                    config[config_key] = parse_allowed_roots(value)
+                except ValueError as exc:
+                    logger.critical(
+                        'Invalid BLISSFUL_ALLOWED_TARGET_ROOTS: %s', exc)
+                    # Leave an explicitly invalid value in place so startup
+                    # fails closed instead of silently falling back.
+                    config[config_key] = ['']
             else:
                 config[config_key] = value
             self._env_keys.add(config_key)
@@ -134,6 +145,7 @@ class ConfigManager:
             'output_format': 'mp3',
             'quality': '320k',
             'lidarr_path_mapping': {},
+            'allowed_target_roots': list(DEFAULT_ALLOWED_TARGET_ROOTS),
             'microservice_port': 5000,
             'auto_cleanup': True,
             'normalize_audio': False,
@@ -241,6 +253,12 @@ class ConfigManager:
         """Return an error when a submitted config would weaken auth."""
         if not isinstance(data, dict):
             return 'Configuration body must be a JSON object'
+        if 'allowed_target_roots' in data:
+            try:
+                parse_allowed_roots(data['allowed_target_roots'])
+            except ValueError as exc:
+                return f'allowed_target_roots: {exc}'
+
         value = data.get('auth_token')
         if value is None or value in AUTH_TOKEN_MARKERS:
             return None
@@ -257,6 +275,17 @@ class ConfigManager:
             return f'auth_token must be at least {MIN_AUTH_TOKEN_LENGTH} characters'
         return None
 
+    def _allowed_roots_from_env(self) -> list | None:
+        """Return the validated root list from the environment, if set."""
+        value = os.environ.get('BLISSFUL_ALLOWED_TARGET_ROOTS')
+        if value is None or value == '':
+            return None
+        try:
+            return parse_allowed_roots(value)
+        except ValueError as exc:
+            logger.critical('Invalid BLISSFUL_ALLOWED_TARGET_ROOTS: %s', exc)
+            return ['']
+
     def save_config(self, config: Dict[str, Any]) -> bool:
         """Save configuration atomically with owner-only permissions."""
         if not self._state_guard.can_write():
@@ -264,6 +293,11 @@ class ConfigManager:
                 "explicit acknowledgement at %s",
                 self.config_file, self._state_guard.pending)
             return False
+        # Reapply the deployment root override so an environment-set root
+        # list can never be overwritten by a browser-sent config value.
+        env_roots = self._allowed_roots_from_env()
+        if env_roots is not None:
+            config['allowed_target_roots'] = env_roots
         submission_error = self.validate_submission(config)
         if submission_error:
             logger.error("Refusing configuration save: %s", submission_error)
@@ -341,6 +375,13 @@ class ConfigManager:
                 # Update with new value (even if empty string)
                 validated['lidarr_api_key'] = str(config['lidarr_api_key'])
         
+        if 'allowed_target_roots' in config:
+            try:
+                validated['allowed_target_roots'] = parse_allowed_roots(
+                    config['allowed_target_roots'])
+            except ValueError as exc:
+                raise ValueError(f'allowed_target_roots: {exc}') from exc
+
         if 'output_format' in config:
             format_value = str(config['output_format']).lower()
             if format_value in ['mp3', 'flac', 'wav', 'ogg', 'opus', 'm4a', 'aac']:

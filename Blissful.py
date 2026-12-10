@@ -101,11 +101,18 @@ spotify_client = SpotifyClient(config_manager)
 discogs_client = DiscogsClient(config_manager)
 acoustid_client = AcoustIDClient(config_manager)
 musicbrainz_client = MusicBrainzClient(config_manager)
-download_manager = DownloadManager(config_manager=config_manager,
-                                    spotify_client=spotify_client,
-                                    discogs_client=discogs_client,
-                                    acoustid_client=acoustid_client,
-                                    musicbrainz_client=musicbrainz_client)
+try:
+    download_manager = DownloadManager(
+        config_manager=config_manager,
+        spotify_client=spotify_client,
+        discogs_client=discogs_client,
+        acoustid_client=acoustid_client,
+        musicbrainz_client=musicbrainz_client,
+        allowed_target_roots=config_manager.get_config().get('allowed_target_roots'),
+    )
+except ValueError as exc:
+    logger.critical("Invalid allowed_target_roots configuration: %s", exc)
+    sys.exit(1)
 audio_converter = AudioConverter()
 source_manager = SourceManager()
 

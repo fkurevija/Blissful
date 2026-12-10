@@ -15,7 +15,7 @@ The hardening pass:
 
 - Introduces a real login flow (`POST /api/login`) that exchanges the bearer token for an HttpOnly, SameSite=Lax session cookie, and removes the token from page HTML and JavaScript storage.
 - Fails closed on short tokens at startup and per request; writes config atomically with owner-only permissions where supported.
-- Validates client `target_path`/`track_path` against `/downloads` and `/media/Music` before enqueueing downloads.
+- Validates client `target_path`/`track_path` against the configured allowed target roots (defaults `/downloads` and `/media/Music`) before enqueueing downloads.
 - Validates documentation filenames and returns generic errors without paths or exception text.
 - Adds `textContent`-based rendering for request artist cards and removes provider tokens from login responses.
 - Validates userscript `@match` host/port and binds noVNC to `127.0.0.1` in Docker Compose.
@@ -70,7 +70,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** Removed `api_token` from both page templates and the userscript's token handling; added `static/js/auth.js` which posts the token once to `/api/login` and uses the session cookie for same-origin `/api/` calls. `extend/auth.py` provides the session helpers; `extend/auth_manager.py` no longer returns provider `access_token` in login responses. `/userscript` now requires the API token or a logged-in session. Legacy `blissful_auth` entries containing `access_token` are discarded rather than reused.
 
-**Verification.** `tests/test_security_review.py` covers pages not containing the token, `/api/login` success/failure, session cookie attributes, logout and subsequent 401, and login responses not echoing provider tokens. Full suite: **235 passed, 2 skipped** after the final test additions (the skips are Windows-only permission/symlink tests). If you have an old userscript, revoke the token, set a new one, and reinstall the userscript from the Blissful UI.
+**Verification.** `tests/test_security_review.py` covers pages not containing the token, `/api/login` success/failure, session cookie attributes, logout and subsequent 401, and login responses not echoing provider tokens. Full suite: **239 passed, 2 skipped** after the final test additions (the skips are Windows-only permission/symlink tests). If you have an old userscript, revoke the token, set a new one, and reinstall the userscript from the Blissful UI.
 
 **Note.** The userscript still embeds the token because it must call Blissful from the Lidarr origin. That is deliberate; protect the token as you would any script that runs with Blissful API access. `/userscript` is no longer a public, tokenless download URL.
 
@@ -80,9 +80,9 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Impact.** Arbitrary filesystem write/read-like behavior under the service account; could overwrite config, scripts, or library files and potentially achieve code execution if the service user can write to executable locations.
 
-**Fix.** `DownloadManager.resolve_target_path()` resolves the path, applies configured `path_mapping` (longest-prefix, non-empty entries), and rejects anything outside `/downloads` or `/media/Music` (`DEFAULT_ALLOWED_TARGET_ROOTS`) with a `ValueError`. Routes validate `target_path`/`track_path` before enqueueing and return `400` on rejection. `move_to_target()` resolves and only then moves; on rejection the source file remains in place. This is an explicit allowlist, not a path canonicalization alone, because Blissful's design expects arbitrary library paths that the operator can map.
+**Fix.** `DownloadManager.resolve_target_path()` resolves the path, applies configured `path_mapping` (longest-prefix, non-empty entries), and rejects anything outside the configured allowed roots (defaults `/downloads` and `/media/Music`; an explicit config list replaces the defaults) with a `ValueError`. Routes validate `target_path`/`track_path` before enqueueing and return `400` on rejection. `move_to_target()` resolves and only then moves; on rejection the source file remains in place. This is an explicit allowlist, not a path canonicalization alone, because Blissful's design expects arbitrary library paths that the operator can map.
 
-**Verification.** A standalone probe resolved an allowed path and raised the expected `ValueError` for an out-of-root path without moving the source. `tests/test_security_review.py` covers traversal rejection. Existing download/job tests continue to pass. If your library lives outside these roots, add the exact root(s) via the configured allowed roots or a path mapping rather than removing the allowlist.
+**Verification.** A standalone probe resolved an allowed path and raised the expected `ValueError` for an out-of-root path without moving the source. `tests/test_security_review.py` covers traversal rejection. Existing download/job tests continue to pass. If your library lives outside the configured roots, add the exact root(s) via `allowed_target_roots`, the UI, or a path mapping rather than removing the allowlist. Regression tests cover a custom allowed root being accepted, out-of-root paths being rejected, and invalid/empty/root lists being rejected; the environment override is authoritative and is not persisted.
 
 ### S-3 — XSS in request artist cards (High, fixed)
 
@@ -112,7 +112,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** `MIN_AUTH_TOKEN_LENGTH = 32`; `Blissful.py` refuses to start if the configured token is too short; `token_is_valid()` rejects short tokens per request. Config saves reject a downgrade to a short/empty token when one exists, keep the existing value when the UI sends a keep-existing marker, and write to a `0600` temp file with `fsync` and `os.replace` (cleanup on failure). Config writes strip env-sourced keys. `ConfigManager.save_config` returns false/blocks on invalid state. The tools UI now says 32+ and cannot clear an enabled token. The startup guard prevents a short token from being "fixed" by a runtime fallback.
 
-**Verification.** `tests/test_security_review.py` covers short-token rejection at request time, config save rejection of short/cleared tokens, session invalidation after token rotation, and config file permissions (`0600` on POSIX; the test is skipped on Windows). Full suite: **235 passed, 2 skipped** after the final test additions. On Windows the permission and symlink assertions are skipped because `chmod`/symlink creation need platform support; treat Windows config permissions as a platform limitation and use a protected profile/ACL if required.
+**Verification.** `tests/test_security_review.py` covers short-token rejection at request time, config save rejection of short/cleared tokens, session invalidation after token rotation, and config file permissions (`0600` on POSIX; the test is skipped on Windows). Full suite: **239 passed, 2 skipped** after the final test additions. On Windows the permission and symlink assertions are skipped because `chmod`/symlink creation need platform support; treat Windows config permissions as a platform limitation and use a protected profile/ACL if required.
 
 **Migration.** If your config has a short token, the app will refuse to start. Set a new 32+ character token (or disable auth if you truly accept that) in `config.json`/environment before restarting. Existing session cookies are invalidated by the new secret/token rotation; log in again.
 
@@ -184,7 +184,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** Flat filenames only, explicit `..`/separator/NUL rejection, candidate resolution under `docs/` and a `docs/guides` that resolves to a real child of `docs/` (plus repo-root README), symlink containment, and generic error responses. The route still requires the API token/session like other `/api/` routes.
 
-**Verification.** `tests/test_security_review.py` covers README 200, missing 404 without path leak, token gating, and rejection of a `docs/guides` symlink escape (POSIX-only; skipped on Windows). Full suite: **235 passed, 2 skipped** (both skips are Windows-only).
+**Verification.** `tests/test_security_review.py` covers README 200, missing 404 without path leak, token gating, and rejection of a `docs/guides` symlink escape (POSIX-only; skipped on Windows). Full suite: **239 passed, 2 skipped** (both skips are Windows-only).
 
 ## Open / accepted residual risks
 
@@ -230,7 +230,7 @@ Commands run on the working tree (Windows, `py -3.11`):
 py -3.11 -m pytest -q
 ```
 
-Final result: **235 passed, 2 skipped on Windows** (both skips are Windows-only POSIX permission/symlink tests); Linux CI reports **237 passed**. The new regression file is `tests/test_security_review.py`; it covers token/session/login behavior, config permissions, target-path traversal, short tokens, docs path handling, and login response token leakage.
+Final result: **239 passed, 2 skipped on Windows** (both skips are Windows-only POSIX permission/symlink tests); Linux CI reports **239 passed**. The new regression file is `tests/test_security_review.py`; it covers token/session/login behavior, config permissions, allowed-root configuration and traversal, short tokens, docs path handling, and login response token leakage.
 
 Manual checks performed:
 
@@ -248,7 +248,7 @@ Manual checks performed:
 2. Log out/in after changing the token; existing sessions use the old secret/token and will not survive the rotation.
 3. Reinstall the userscript from the Blissful UI after the update/token change. The `/userscript` URL is now protected; an old userscript with an embedded old token should be treated as compromised.
 4. If you use the YouTube login sidecar, reach noVNC through an SSH tunnel or authenticated reverse proxy; do not expose 7900.
-5. If your library is outside `/downloads` and `/media/Music`, add the exact allowed root(s) or a path mapping; do not remove the allowlist.
+5. If your library is outside the configured allowed roots (defaults `/downloads` and `/media/Music`), add the exact root(s) via the UI, `allowed_target_roots`, or a path mapping; do not remove the allowlist.
 6. Set `BLISSFUL_COOKIE_SECURE=1` when the UI is served over HTTPS; keep it off for plain HTTP or the browser will drop the session cookie.
 7. Set a persistent `SECRET_KEY`/`FLASK_SECRET_KEY` if you need sessions to survive restarts or run multiple workers.
 8. If you expose Blissful beyond the LAN/VPN, enable auth, use HTTPS/reverse-proxy authentication, and consider rate limiting the login endpoint.

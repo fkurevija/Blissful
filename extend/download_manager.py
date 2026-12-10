@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Dict, Optional, Any, Sequence
 import subprocess
 
+from extend.allowed_roots import DEFAULT_ALLOWED_TARGET_ROOTS, parse_allowed_roots
+
 try:
     from .bandcamp_resolver import BandcampResolver
 except (ImportError, ValueError):  # pragma: no cover - standalone module import
@@ -69,10 +71,6 @@ _DEFAULT_POT_URL = 'http://blissful-pot:4416'
 _DEFAULT_DENO_PATH = '/usr/local/bin/deno'
 _IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.webp', '.avif', '.gif')
 
-# Completed tracks land here for Lidarr import or the library copy. Keep the
-# allowlist explicit so a client-supplied target_path cannot write anywhere
-# the service user can reach.
-DEFAULT_ALLOWED_TARGET_ROOTS = ('/downloads', '/media/Music')
 
 
 class DownloadManager:
@@ -101,9 +99,11 @@ class DownloadManager:
         """
         self.download_dir = Path(download_dir)
         self.download_dir.mkdir(parents=True, exist_ok=True)
-        self.allowed_target_roots = tuple(
-            allowed_target_roots or DEFAULT_ALLOWED_TARGET_ROOTS
-        )
+        if allowed_target_roots is None:
+            roots = DEFAULT_ALLOWED_TARGET_ROOTS
+        else:
+            roots = parse_allowed_roots(allowed_target_roots)
+        self.allowed_target_roots = tuple(roots)
 
         # Temporary directory for downloads
         self.temp_dir = self.download_dir / 'temp'

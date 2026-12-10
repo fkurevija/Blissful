@@ -303,3 +303,53 @@ def test_request_card_uses_dom_not_innerhtml():
     card = source[start:end]
     assert 'innerHTML' not in card
     assert 'textContent' in card
+def test_allowed_target_roots_default_and_validation(tmp_path):
+    cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
+    assert cfg.get_setting('allowed_target_roots') == ['/downloads', '/media/Music']
+    assert cfg.validate_submission(
+        {'allowed_target_roots': ['/downloads', '/media/Music']}) is None
+    for bad in (['/'], ['//'], ['relative/path'], []):
+        assert cfg.validate_submission({'allowed_target_roots': bad}) is not None
+    assert cfg.save_config({'allowed_target_roots': ['/custom/library']}) is True
+    assert cfg.get_setting('allowed_target_roots') == ['/custom/library']
+    disk = json.loads(cfg.config_file.read_text())
+    assert disk['allowed_target_roots'] == ['/custom/library']
+
+
+def test_allowed_target_roots_env_is_authoritative_and_not_persisted(tmp_path, monkeypatch):
+    monkeypatch.setenv(
+        'BLISSFUL_ALLOWED_TARGET_ROOTS',
+        json.dumps(['/custom/library']),
+    )
+    cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
+    assert cfg.get_setting('allowed_target_roots') == ['/custom/library']
+    assert cfg.save_config({'allowed_target_roots': ['/etc']}) is True
+    assert cfg.get_setting('allowed_target_roots') == ['/custom/library']
+    disk = json.loads(cfg.config_file.read_text())
+    assert 'allowed_target_roots' not in disk
+
+
+def test_invalid_allowed_roots_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.setenv('BLISSFUL_ALLOWED_TARGET_ROOTS', 'relative/path')
+    cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
+    assert cfg.get_setting('allowed_target_roots') == ['']
+    with pytest.raises(ValueError):
+        DownloadManager(
+            download_dir=str(tmp_path / 'downloads'),
+            allowed_target_roots=cfg.get_setting('allowed_target_roots'),
+        )
+    with pytest.raises(ValueError):
+        DownloadManager(
+            download_dir=str(tmp_path / 'downloads'),
+            allowed_target_roots=['/'],
+        )
+
+
+def test_allowed_roots_ui_is_exposed():
+    js = (APP_DIR / 'static/js/config.js').read_text()
+    assert "{ key: 'allowed_target_roots'" in js
+    assert "case 'list'" in js
+    html = (APP_DIR / 'templates/tabs/path_tab.html').read_text()
+    assert 'id="allowedTargetRoots"' in html
+    css = (APP_DIR / 'static/style.css').read_text()
+    assert '.allowed-roots textarea' in css

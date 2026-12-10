@@ -245,6 +245,36 @@ Test Input: D:\Blissful\downloads\Metallica\Metallica\01 - Enter Sandman.mp3
 Expected Output: /music/Metallica/Metallica/01 - Enter Sandman.mp3
 ```
 
+### **Allowed Target Roots**
+
+Downloads and library writes must stay under an allowed target root. The
+bundled Docker layout defaults to `/downloads` and `/media/Music`; those are
+also used when the setting is absent.
+
+**UI:** open **Paths**, then edit **Allowed target roots** (one absolute path per line). The value is validated server-side; relative paths and `/` are rejected.
+
+**config.json:**
+```json
+"allowed_target_roots": [
+  "/downloads",
+  "/media/Music",
+  "/mnt/Storage/Music"
+]
+```
+
+**Environment** (wins over `config.json` and is not persisted):
+```yaml
+environment:
+  - BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music","/mnt/Storage/Music"]'
+```
+
+Rules:
+- Entries must be absolute, non-empty, and not the filesystem root.
+- An explicit list replaces the defaults; it does not append to them.
+- If `BLISSFUL_ALLOWED_TARGET_ROOTS` is set, the UI is still editable, but the environment value is authoritative on save/restart.
+- Add a native/custom library root explicitly. Path mapping alone does not widen the allowlist.
+- Allowing `/` or a broad parent is equivalent to removing the protection; prefer exact library roots.
+
 ---
 
 ## 🌐 Source Configuration
@@ -471,6 +501,7 @@ export BLISSFUL_HOST=0.0.0.0
 export BLISSFUL_DEBUG=false        # keep debug OFF in production
 export LIDARR_URL=http://localhost:8686
 export LIDARR_API_KEY=your-key
+export BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music"]'
 ```
 
 #### **Container / yt-dlp runtime variables**
@@ -493,6 +524,7 @@ export LIDARR_API_KEY=your-key
 | `STALE_CLEANUP_REMOVE_FROM_CLIENT` | `true` | Let Lidarr remove the torrent and its data from qBittorrent when deleting a stale queue item |
 | `LIDARR_COMMAND_TIMEOUT_MINUTES` | `30` | How long to wait for a Lidarr search command to finish before falling back to Blissful |
 | `WANTED_SEARCH_TIMEOUT_MINUTES` | `10` | Legacy setting retained for compatibility; the command poll uses `LIDARR_COMMAND_TIMEOUT_MINUTES` |
+| `BLISSFUL_ALLOWED_TARGET_ROOTS` | unset (defaults `/downloads`, `/media/Music`) | JSON array of absolute download/library write roots; environment value wins over config.json and is not persisted |
 | `PREFER_BLISSFUL_FOR_WANTED` | `true` | After Lidarr search, gap-fill still-missing albums via Blissful |
 
 #### **YouTube / YouTube Music 403 configuration**
@@ -537,6 +569,10 @@ Manual configuration file:
   "lidarr_path_mapping": {
     "/app/downloads": "/music"
   },
+  "allowed_target_roots": [
+    "/downloads",
+    "/media/Music"
+  ],
   "source_priorities": [
     {"name": "YouTube Music", "search": "music.youtube.com", "enabled": true},
     {"name": "SoundCloud", "search": "soundcloud.com", "enabled": true},
@@ -563,6 +599,7 @@ services:
       - YT_DLP_HOME=/app/downloads
       - POT_PROVIDER_URL=http://blissful-pot:4416
       - LIDARR_URL=http://lidarr:8686
+      - BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music"]'
     volumes:
       - ./config.json:/app/config.json
       - ./downloads:/app/downloads
