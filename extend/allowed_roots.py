@@ -54,6 +54,9 @@ def parse_allowed_roots(
             root = os.path.normpath(candidate)
         if root in ('/', '//', '\\', os.path.sep) or root.strip('/\\') == '':
             raise ValueError('the filesystem root is not allowed')
+        drive, tail = os.path.splitdrive(root)
+        if drive and tail in ('', os.path.sep, '\\'):
+            raise ValueError('a drive root is not allowed')
         if not (os.path.isabs(root) or root.startswith('/')):
             raise ValueError(f'not an absolute path: {item!r}')
         if root not in roots:

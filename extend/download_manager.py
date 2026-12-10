@@ -10,7 +10,10 @@ from pathlib import Path
 from typing import Dict, Optional, Any, Sequence
 import subprocess
 
-from extend.allowed_roots import DEFAULT_ALLOWED_TARGET_ROOTS, parse_allowed_roots
+try:
+    from .allowed_roots import DEFAULT_ALLOWED_TARGET_ROOTS, parse_allowed_roots
+except ImportError:  # pragma: no cover - standalone module import
+    from extend.allowed_roots import DEFAULT_ALLOWED_TARGET_ROOTS, parse_allowed_roots
 
 try:
     from .bandcamp_resolver import BandcampResolver
