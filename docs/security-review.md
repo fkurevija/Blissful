@@ -276,6 +276,18 @@ Manual checks performed:
 - **UNVERIFIED:** Provider login/request flow was tested with stubs, not real Jellyfin/Emby/Plex accounts; multi-host throttle sharing with an external store was not deployed.
 - **UNVERIFIED:** Cookie encryption was tested with synthetic cookies, not a live YouTube login/key-rotation flow.
 
+## Residual acceptance controls
+
+These are operational/live checks that remain open; they are not replaced by unit tests.
+
+- Multi-host: share the SQLite throttle database volume or use Redis/Postgres; share `.secret_key`/`.cookies.key` or set stable environment keys. Without that, sessions/cookies are per-instance.
+- Live YouTube: exercise the `youtube-login` profile and a real login/key-rotation flow before relying on encrypted cookie storage.
+- Provider accounts: exercise real Jellyfin/Emby/Plex login flows; current tests use stubs.
+- DNS rebinding/TOCTOU: keep meta-tronome behind network restrictions; pinning resolved IPs is future work.
+- Image: run Trivy/Grype and pin base/sidecar digests before release; current verification is a clean `pip-audit` plus a passing Docker build.
+- noVNC: use an SSH tunnel or authenticated reverse proxy; the loopback binding is in compose, not a real Docker Desktop network test.
+- S-20: auth is still disabled by default; set a 32+ token, `BLISSFUL_REQUIRE_AUTH=1`, and HTTPS/reverse-proxy auth before exposing beyond LAN/VPN.
+
 ## Files changed
 
 - `extend/auth.py` — session login/logout helpers, cookie flags, token minimum, public paths, per-request fail-closed validation.
