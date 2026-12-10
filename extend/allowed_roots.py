@@ -9,15 +9,15 @@ their own roots through config or the environment.
 import json
 import os
 import posixpath
-from typing import List, Sequence, Union
+from collections.abc import Sequence
 
 DEFAULT_ALLOWED_TARGET_ROOTS = ('/downloads', '/media/Music')
 
 
 def parse_allowed_roots(
-    value: Union[str, Sequence[str], None],
+    value: str | Sequence[str] | None,
     default: Sequence[str] = DEFAULT_ALLOWED_TARGET_ROOTS,
-) -> List[str]:
+) -> list[str]:
     """Return a validated, de-duplicated list of absolute target roots.
 
     Accepts a list/tuple from config, a JSON array string, or a newline-separated
@@ -41,7 +41,7 @@ def parse_allowed_roots(
     if not isinstance(parsed, (list, tuple)) or not parsed:
         raise ValueError('must be a non-empty array of paths')
 
-    roots: List[str] = []
+    roots: list[str] = []
     for item in parsed:
         if not isinstance(item, str) or not item.strip():
             raise ValueError('each root must be a non-empty string')

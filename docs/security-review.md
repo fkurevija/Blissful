@@ -70,7 +70,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** Removed `api_token` from both page templates and the userscript's token handling; added `static/js/auth.js` which posts the token once to `/api/login` and uses the session cookie for same-origin `/api/` calls. `extend/auth.py` provides the session helpers; `extend/auth_manager.py` no longer returns provider `access_token` in login responses. `/userscript` now requires the API token or a logged-in session. Legacy `blissful_auth` entries containing `access_token` are discarded rather than reused.
 
-**Verification.** `tests/test_security_review.py` covers pages not containing the token, `/api/login` success/failure, session cookie attributes, logout and subsequent 401, and login responses not echoing provider tokens. Full suite: **239 passed, 2 skipped** after the final test additions (the skips are Windows-only permission/symlink tests). If you have an old userscript, revoke the token, set a new one, and reinstall the userscript from the Blissful UI.
+**Verification.** `tests/test_security_review.py` covers pages not containing the token, `/api/login` success/failure, session cookie attributes, logout and subsequent 401, and login responses not echoing provider tokens. Full suite: **241 passed, 2 skipped** after the final test additions (the skips are Windows-only permission/symlink tests). If you have an old userscript, revoke the token, set a new one, and reinstall the userscript from the Blissful UI.
 
 **Note.** The userscript still embeds the token because it must call Blissful from the Lidarr origin. That is deliberate; protect the token as you would any script that runs with Blissful API access. `/userscript` is no longer a public, tokenless download URL.
 
@@ -112,7 +112,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** `MIN_AUTH_TOKEN_LENGTH = 32`; `Blissful.py` refuses to start if the configured token is too short; `token_is_valid()` rejects short tokens per request. Config saves reject a downgrade to a short/empty token when one exists, keep the existing value when the UI sends a keep-existing marker, and write to a `0600` temp file with `fsync` and `os.replace` (cleanup on failure). Config writes strip env-sourced keys. `ConfigManager.save_config` returns false/blocks on invalid state. The tools UI now says 32+ and cannot clear an enabled token. The startup guard prevents a short token from being "fixed" by a runtime fallback.
 
-**Verification.** `tests/test_security_review.py` covers short-token rejection at request time, config save rejection of short/cleared tokens, session invalidation after token rotation, and config file permissions (`0600` on POSIX; the test is skipped on Windows). Full suite: **239 passed, 2 skipped** after the final test additions. On Windows the permission and symlink assertions are skipped because `chmod`/symlink creation need platform support; treat Windows config permissions as a platform limitation and use a protected profile/ACL if required.
+**Verification.** `tests/test_security_review.py` covers short-token rejection at request time, config save rejection of short/cleared tokens, session invalidation after token rotation, and config file permissions (`0600` on POSIX; the test is skipped on Windows). Full suite: **241 passed, 2 skipped** after the final test additions. On Windows the permission and symlink assertions are skipped because `chmod`/symlink creation need platform support; treat Windows config permissions as a platform limitation and use a protected profile/ACL if required.
 
 **Migration.** If your config has a short token, the app will refuse to start. Set a new 32+ character token (or disable auth if you truly accept that) in `config.json`/environment before restarting. Existing session cookies are invalidated by the new secret/token rotation; log in again.
 
@@ -184,7 +184,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** Flat filenames only, explicit `..`/separator/NUL rejection, candidate resolution under `docs/` and a `docs/guides` that resolves to a real child of `docs/` (plus repo-root README), symlink containment, and generic error responses. The route still requires the API token/session like other `/api/` routes.
 
-**Verification.** `tests/test_security_review.py` covers README 200, missing 404 without path leak, token gating, and rejection of a `docs/guides` symlink escape (POSIX-only; skipped on Windows). Full suite: **239 passed, 2 skipped** (both skips are Windows-only).
+**Verification.** `tests/test_security_review.py` covers README 200, missing 404 without path leak, token gating, and rejection of a `docs/guides` symlink escape (POSIX-only; skipped on Windows). Full suite: **241 passed, 2 skipped** (both skips are Windows-only).
 
 ## Open / accepted residual risks
 
@@ -230,7 +230,7 @@ Commands run on the working tree (Windows, `py -3.11`):
 py -3.11 -m pytest -q
 ```
 
-Final result: **239 passed, 2 skipped on Windows** (both skips are Windows-only POSIX permission/symlink tests); Linux CI reports **241 passed**. The new regression file is `tests/test_security_review.py`; it covers token/session/login behavior, config permissions, allowed-root configuration and traversal, short tokens, docs path handling, and login response token leakage.
+Final result: **241 passed, 2 skipped on Windows** (both skips are Windows-only POSIX permission/symlink tests); Linux CI reports **243 passed**. The new regression file is `tests/test_security_review.py`; it covers token/session/login behavior, config permissions, allowed-root configuration and traversal, short tokens, docs path handling, and login response token leakage.
 
 Manual checks performed:
 

@@ -297,6 +297,7 @@ class ConfigManager:
         # list can never be overwritten by a browser-sent config value.
         env_roots = self._allowed_roots_from_env()
         if env_roots is not None:
+            self._env_keys.add('allowed_target_roots')
             config['allowed_target_roots'] = env_roots
         submission_error = self.validate_submission(config)
         if submission_error:

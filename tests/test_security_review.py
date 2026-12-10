@@ -353,3 +353,23 @@ def test_allowed_roots_ui_is_exposed():
     assert 'id="allowedTargetRoots"' in html
     css = (APP_DIR / 'static/style.css').read_text()
     assert '.allowed-roots textarea' in css
+
+
+def test_allowed_roots_env_added_after_load_is_not_persisted(tmp_path, monkeypatch):
+    cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
+    monkeypatch.setenv('BLISSFUL_ALLOWED_TARGET_ROOTS', json.dumps(['/custom/library']))
+    assert cfg.save_config({'quality': '192k'}) is True
+    disk = json.loads(cfg.config_file.read_text())
+    assert 'allowed_target_roots' not in disk
+    assert cfg.get_setting('allowed_target_roots') == ['/custom/library']
+
+
+def test_invalid_configured_allowed_roots_fail_closed(tmp_path):
+    cfg_file = tmp_path / 'config.json'
+    cfg_file.write_text(json.dumps({'allowed_target_roots': ['/']}), encoding='utf-8')
+    cfg = ConfigManager(config_file=str(cfg_file))
+    with pytest.raises(ValueError):
+        DownloadManager(
+            download_dir=str(tmp_path / 'downloads'),
+            allowed_target_roots=cfg.get_setting('allowed_target_roots'),
+        )
