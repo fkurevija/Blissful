@@ -19,6 +19,7 @@ stays single-endpoint (A).
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -30,6 +31,13 @@ logger = logging.getLogger(__name__)
 _HEALTH_PATH = "/health"
 _TIMEOUT = 5.0
 _USER_AGENT = "Blissful/1.0"
+_METADATA_HOSTNAMES = {
+    "metadata.google.internal",
+    "metadata.azure.com",
+    "metadata.goog",
+    "instance-data.ec2.internal",
+}
+_ALLOWED_HOSTS_ENV = "META_TRONOME_ALLOWED_HOSTS"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -40,6 +48,44 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
+
+def _allowed_hosts() -> set:
+    """Hosts/IPs explicitly allowed by META_TRONOME_ALLOWED_HOSTS."""
+    raw = os.environ.get(_ALLOWED_HOSTS_ENV, "")
+    return {
+        part.strip().lower().rstrip(".")
+        for part in raw.split(",")
+        if part.strip()
+    }
+
+def _destination_error(url: str) -> str | None:
+    """Return a rejection reason for a meta-tronome destination, if any.
+
+    Cloud-metadata and link-local addresses are blocked even when they are
+    reachable from the container. An optional allowlist can restrict the
+    operator to known proxy hosts; when it is empty, only the metadata
+    block applies.
+    """
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return "That URL is not valid."
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return "That URL is not valid (needs an http:// or https:// scheme)."
+    host = parsed.hostname.lower().rstrip(".")
+    if host in _METADATA_HOSTNAMES:
+        return "That destination is a cloud metadata endpoint and is not allowed."
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (ip.is_link_local or ip.is_unspecified or ip.is_multicast):
+        return "That destination is a link-local or reserved address and is not allowed."
+    allowed = _allowed_hosts()
+    if allowed and host not in allowed:
+        return f"Host {host!r} is not in {_ALLOWED_HOSTS_ENV}."
+    return None
+
 
 
 def api_key_header() -> dict:
@@ -70,6 +116,9 @@ def probe(url, timeout=_TIMEOUT):
         return False, "That URL is not valid."
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return False, "That URL is not valid (needs an http:// or https:// scheme)."
+    error = _destination_error(base)
+    if error:
+        return False, error
     try:
         req = urllib.request.Request(f"{base}{_HEALTH_PATH}", headers={"User-Agent": _USER_AGENT})
         with _OPENER.open(req, timeout=timeout) as resp:
@@ -150,16 +199,19 @@ def _endpoint_list(enabled, url, urls):
     keeps the original no-probe behavior; failover engages when auto mode is
     on or more than one endpoint is configured.
     """
+    if isinstance(urls, str):
+        urls = [u for u in urls.split(",") if u.strip()]
+    candidates = []
     if urls:
-        eps = [u.strip().rstrip("/") for u in urls if u.strip()]
-        if eps:
-            return eps
+        candidates.extend(u.strip().rstrip("/") for u in urls if u.strip())
     url = (url or "").strip().rstrip("/")
     if url:
-        return [url]
-    if auto_mode():
-        return [DEFAULT_STACK_URL]
-    return []
+        candidates.append(url)
+    if auto_mode() and not candidates:
+        candidates.append(DEFAULT_STACK_URL)
+    # Drop destinations that fail the SSRF guard (metadata/link-local or
+    # an explicit allowlist miss) instead of probing them.
+    return [u for u in candidates if _destination_error(u) is None]
 
 
 def resolve(enabled, url, notify=None, urls=None) -> "tuple":

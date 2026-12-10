@@ -3,11 +3,13 @@ API Routes for Blissful
 Defines all Flask routes and integrates with manager classes
 """
 
-from flask import request, jsonify, render_template, Response
+from flask import request, jsonify, render_template, Response, session
 import logging
+import os
 
 from .auth import (is_enabled, login_with_token, logout_session,
                    session_authenticated, token_is_valid, is_same_origin_request)
+from .login_throttle import LoginThrottle
 from . import meta_tronome
 from .youtube_login import YouTubeLoginService
 
@@ -38,6 +40,15 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     """
     
     youtube_login = YouTubeLoginService()
+    config_file = getattr(config_manager, "config_file", None)
+    if config_file is not None:
+        throttle_db = os.environ.get("BLISSFUL_LOGIN_THROTTLE_DB") or str(
+            config_file.parent / "login_throttle.sqlite3")
+        login_throttle = LoginThrottle(throttle_db)
+    else:
+        # Test doubles that do not model ConfigManager paths: the login
+        # route simply skips throttling rather than crashing the app.
+        login_throttle = None
     def _json_object():
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -58,6 +69,28 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             return str(exc)
         return None
 
+
+    def _remember_provider_user(result, provider):
+        """Store the provider-verified user in this session.
+
+        The request page must not be able to choose its username: the
+        server authenticates the provider credentials and remembers the
+        resulting identity. Only the display name/id is stored, never a
+        provider password or access token.
+        """
+        if not isinstance(result, dict) or not result.get("success"):
+            return False
+        username = result.get("username")
+        if not username:
+            return False
+        session["provider_user"] = str(username)
+        user_id = result.get("user_id")
+        if user_id is not None:
+            session["provider_user_id"] = str(user_id)
+        else:
+            session.pop("provider_user_id", None)
+        session["provider"] = provider
+        return True
 
     # ==================== PAGE ROUTES ====================
     
@@ -114,8 +147,21 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        if login_throttle is not None and is_enabled(config_manager):
+            key = login_throttle.client_key()
+            allowed, retry_after = login_throttle.check(key)
+            if not allowed:
+                response = jsonify({'success': False,
+                                    'error': 'Too many login attempts. Try again later.'})
+                response.status_code = 429
+                response.headers['Retry-After'] = str(retry_after)
+                return response
         if login_with_token(data.get('token'), config_manager):
+            if login_throttle is not None and is_enabled(config_manager):
+                login_throttle.reset(key)
             return jsonify({'success': True})
+        if login_throttle is not None and is_enabled(config_manager):
+            login_throttle.record_failure(key)
         # Deliberately identical for missing, malformed and wrong tokens.
         return jsonify({'success': False, 'error': 'Invalid or missing API token'}), 401
 
@@ -205,6 +251,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         
         result = auth_manager.authenticate_jellyfin(username, password)
         if isinstance(result, dict):
+            _remember_provider_user(result, "jellyfin")
             result.pop('access_token', None)
         status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
@@ -220,6 +267,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         
         result = auth_manager.authenticate_emby(username, password)
         if isinstance(result, dict):
+            _remember_provider_user(result, "emby")
             result.pop('access_token', None)
         status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
@@ -235,6 +283,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         
         result = auth_manager.authenticate_plex(username, password)
         if isinstance(result, dict):
+            _remember_provider_user(result, "plex")
             result.pop('access_token', None)
         status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
         return jsonify(result), status_code
@@ -254,13 +303,32 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         result = request_manager.search_artists(term)
         return jsonify(result)
     
+    @app.route('/api/request/logout', methods=['POST'])
+    def logout_request():
+        """Clear the provider identity bound to this session.
+
+        Keeps the Blissful session/cookie intact so logging out of the request
+        page does not log the user out of the rest of the UI. /api/request/add
+        rejects requests once provider_user is gone.
+        """
+        session.pop("provider_user", None)
+        session.pop("provider_user_id", None)
+        session.pop("provider", None)
+        return jsonify({'success': True})
+
     @app.route('/api/request/add', methods=['POST'])
     def add_artist_request():
         """Add an artist to Lidarr"""
         data = request.json
         artist_data = data.get('artist')
         monitored = data.get('monitored', False)
-        username = data.get('username', 'Anonymous')
+        # Never trust a client-supplied username. The provider login
+        # above authenticated the user and stored their verified identity
+        # in this server-side session.
+        username = session.get('provider_user')
+        if not username:
+            return jsonify({'success': False,
+                            'error': 'Provider login required'}), 403
         
         result = request_manager.add_artist_request(artist_data, username, monitored)
         return jsonify(result)

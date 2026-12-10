@@ -515,7 +515,22 @@
             document.getElementById('user-avatar').textContent = currentUsername.charAt(0).toUpperCase();
         }
 
-        function logout() {
+        async function logout() {
+            try {
+                const response = await fetch('/api/request/logout', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                if (response.status !== 401 && !response.ok) {
+                    throw new Error(`Logout failed (${response.status})`);
+                }
+            } catch (error) {
+                console.error('Logout failed:', error);
+                showNotification('Could not log out. Please try again.', 'error');
+                return;
+            }
+
             currentUsername = null;
             currentAuthProvider = null;
             sessionStorage.removeItem('blissful_auth');
@@ -666,8 +681,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         artist: artist,
-                        monitored: false,
-                        username: currentUsername
+                        monitored: false
                     })
                 });
 

@@ -13,7 +13,10 @@ import hmac
 import hashlib
 import logging
 import os
+import secrets
+import tempfile
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import urlparse
 
 from flask import jsonify, request, session
@@ -132,17 +135,67 @@ def require_token(config_manager):
     return decorator
 
 
+def _persistent_secret(app, config_manager):
+    """Return a stable session key, creating one when needed.
+
+    A random per-process key invalidates sessions on restart and prevents
+    workers from sharing them. Prefer SECRET_KEY/FLASK_SECRET_KEY, then a
+    0600 key file beside the config. If auth is enabled and no stable key
+    can be created, fail closed instead of silently reverting to random.
+    """
+    if app.config.get("SECRET_KEY"):
+        return
+    env_secret = os.environ.get("SECRET_KEY") or os.environ.get("FLASK_SECRET_KEY")
+    if env_secret:
+        app.config["SECRET_KEY"] = env_secret
+        return
+    config_file = getattr(config_manager, "config_file", None)
+    if config_file is not None:
+        secret_path = Path(config_file).parent / ".secret_key"
+    else:
+        secret_path = Path(app.instance_path) / ".secret_key"
+    try:
+        if secret_path.exists():
+            value = secret_path.read_text(encoding="utf-8").strip()
+            if value:
+                app.config["SECRET_KEY"] = value
+                return
+        secret = secrets.token_hex(32)
+        secret_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=".secret_key.", suffix=".tmp",
+            dir=str(secret_path.parent),
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(secret)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, secret_path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except FileNotFoundError:
+                    pass
+        app.config["SECRET_KEY"] = secret
+    except OSError as exc:
+        logger.critical("Could not create persistent session secret at %s: %s",
+                        secret_path, exc)
+        if is_enabled(config_manager):
+            raise RuntimeError(
+                        "Set SECRET_KEY/FLASK_SECRET_KEY or make the "
+                        "config directory writable so sessions can persist."
+            )
+        app.config["SECRET_KEY"] = os.urandom(32)
+
 def install_auth(app, config_manager):
     """Install global API gate plus the signed session used by the web UI."""
 
-    token = get_token(config_manager)
-    if token:
-        if not app.config.get('SECRET_KEY'):
-            app.config['SECRET_KEY'] = hashlib.sha256(
-                ('blissful-session:' + token).encode()
-            ).hexdigest()
-    elif not app.config.get('SECRET_KEY'):
-        app.config['SECRET_KEY'] = os.urandom(32)
+    if not app.config.get('SECRET_KEY'):
+        _persistent_secret(app, config_manager)
     app.config.setdefault('SESSION_COOKIE_HTTPONLY', True)
     if not app.config.get('SESSION_COOKIE_SAMESITE'):
         app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'

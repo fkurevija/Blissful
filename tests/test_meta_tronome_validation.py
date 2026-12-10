@@ -162,3 +162,54 @@ def test_save_accepts_reachable_proxy(monkeypatch):
     assert r.status_code == 200
     assert r.get_json()['success'] is True
     assert cm.saved['meta_tronome_url'] == 'http://proxy:8080'
+
+def test_probe_blocks_cloud_metadata_without_network(monkeypatch):
+    def fail_open(*args, **kwargs):
+        raise AssertionError("network access attempted for blocked metadata host")
+
+    monkeypatch.setattr(meta_tronome._OPENER, "open", fail_open)
+    ok, msg = meta_tronome.probe("http://metadata.google.internal/health")
+    assert ok is False
+    assert "metadata" in msg.lower()
+
+
+def test_probe_blocks_link_local_without_network(monkeypatch):
+    def fail_open(*args, **kwargs):
+        raise AssertionError("network access attempted for link-local host")
+
+    monkeypatch.setattr(meta_tronome._OPENER, "open", fail_open)
+    ok, msg = meta_tronome.probe("http://169.254.169.254/latest/meta-data/")
+    assert ok is False
+    assert "link-local" in msg.lower()
+
+
+def test_probe_requires_allowlist_when_configured(monkeypatch):
+    monkeypatch.setenv("META_TRONOME_ALLOWED_HOSTS", "good")
+    calls = []
+
+    def fake_open(req, timeout=None, *a, **kw):
+        calls.append(req.full_url)
+        return _FakeResp(200, b'{"status": "ok"}')
+
+    monkeypatch.setattr(meta_tronome._OPENER, "open", fake_open)
+    ok, msg = meta_tronome.probe("http://evil:8080")
+    assert ok is False
+    assert "not in" in msg
+    assert calls == []
+    assert meta_tronome.probe("http://good:8080")[0] is True
+    assert calls == ["http://good:8080/health"]
+
+
+def test_resolve_skips_blocked_endpoints(monkeypatch):
+    meta_tronome.reset_resolution()
+    monkeypatch.setenv("META_TRONOME_ALLOWED_HOSTS", "good")
+    monkeypatch.setattr(
+        meta_tronome, "reachable",
+        lambda url, timeout=None: url == "http://good:8080",
+    )
+    use_proxy, base = meta_tronome.resolve(
+        True, "",
+        urls="http://169.254.169.254,http://good:8080",
+    )
+    assert use_proxy is True
+    assert base == "http://good:8080"

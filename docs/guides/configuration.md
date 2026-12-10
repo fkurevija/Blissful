@@ -525,6 +525,10 @@ export BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music"]'
 | `LIDARR_COMMAND_TIMEOUT_MINUTES` | `30` | How long to wait for a Lidarr search command to finish before falling back to Blissful |
 | `WANTED_SEARCH_TIMEOUT_MINUTES` | `10` | Legacy setting retained for compatibility; the command poll uses `LIDARR_COMMAND_TIMEOUT_MINUTES` |
 | `BLISSFUL_ALLOWED_TARGET_ROOTS` | unset (defaults `/downloads`, `/media/Music`) | JSON array of absolute download/library write roots; environment value wins over config.json and is not persisted |
+| `BLISSFUL_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for login throttling; enable only behind a trusted proxy |
+| `META_TRONOME_ALLOWED_HOSTS` | unset | Comma-separated meta-tronome host/IP allowlist; unset blocks only metadata/link-local |
+| `BLISSFUL_REQUIRE_AUTH` | `false` | Refuse to start when `auth_token` is empty (fail closed) |
+| `BLISSFUL_COOKIE_KEY` | unset | Fernet key for encrypting `youtube_cookies`; otherwise a `0600` `.cookies.key` is created |
 | `PREFER_BLISSFUL_FOR_WANTED` | `true` | After Lidarr search, gap-fill still-missing albums via Blissful |
 
 #### **YouTube / YouTube Music 403 configuration**
