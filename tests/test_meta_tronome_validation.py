@@ -29,7 +29,7 @@ def _patch_urlopen(monkeypatch, *, status=200, body=b'{"status": "ok"}', exc=Non
             raise exc
         return _FakeResp(status, body)
 
-    monkeypatch.setattr(meta_tronome.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(meta_tronome._OPENER, "open", fake_urlopen)
 
 
 # --- probe / validate unit tests ---

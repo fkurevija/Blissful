@@ -26,7 +26,7 @@ docker compose --profile youtube-login up -d youtube-login
 This pulls `selenium/standalone-chrome` (about 400–600 MB on disk) and starts:
 
 - a Chrome browser reachable from Blissful at `http://youtube-login:4444`
-- **noVNC on port 7900**, mapped to the host, for the interactive window
+- **noVNC on port 7900**, bound to the host loopback interface (not the LAN)
 
 Restart Blissful after enabling the profile so it sees `SELENIUM_URL`:
 
@@ -34,12 +34,20 @@ Restart Blissful after enabling the profile so it sees `SELENIUM_URL`:
 docker compose up -d blissful
 ```
 
-Port 7900 must be reachable from the browser you use to open Blissful. If
+The noVNC port is deliberately not published on the LAN. From the Docker host,
+reach it with an SSH tunnel:
+
+```bash
+ssh -L 7900:127.0.0.1:7900 you@docker-host
+```
+
+then open `http://127.0.0.1:7900/vnc.html` in your local browser. If
 Blissful is behind a reverse proxy with a different hostname, set
-`YOUTUBE_NOVNC_URL` on the `blissful` service to the full noVNC URL. Blissful
-appends `?autoconnect=1&resize=scale` so the embedded window connects
-immediately (no noVNC Connect dialog or password field) and scales the server
-browser to fit the window instead of requiring scroll.
+`YOUTUBE_NOVNC_URL` on the `blissful` service to the full noVNC URL (and put
+that proxy behind authentication). Blissful appends
+`?autoconnect=1&resize=scale` so the embedded window connects immediately (no
+noVNC Connect dialog or password field) and scales the server browser to fit
+the window instead of requiring scroll.
 
 ## Sign in from the UI
 
@@ -97,8 +105,11 @@ Used by the UI; handy for debugging:
 
 - The cookie file and config value are secrets. Never paste them into chat or
   commit them.
-- noVNC is enabled **without a password**; expose port 7900 only on a trusted
-  LAN, or put it behind your existing authentication/proxy.
+- noVNC is enabled **without a password** and is bound to host loopback in
+  `docker-compose.yml`. Reach it through an SSH tunnel or an authenticated
+  reverse proxy; never expose 7900 directly to the LAN or internet.
+- If Blissful API authentication is enabled, `/api/youtube/login/*` also
+  requires a Blissful token or session, so use the UI (which handles login).
 - Use a dedicated Google account for the sidecar, not your primary account.
 
 ## Troubleshooting

@@ -7,7 +7,7 @@ import re
 import shutil
 import time
 from pathlib import Path
-from typing import Dict, Optional, Any
+from typing import Dict, Optional, Any, Sequence
 import subprocess
 
 try:
@@ -69,6 +69,11 @@ _DEFAULT_POT_URL = 'http://blissful-pot:4416'
 _DEFAULT_DENO_PATH = '/usr/local/bin/deno'
 _IMAGE_SUFFIXES = ('.jpg', '.jpeg', '.png', '.webp', '.avif', '.gif')
 
+# Completed tracks land here for Lidarr import or the library copy. Keep the
+# allowlist explicit so a client-supplied target_path cannot write anywhere
+# the service user can reach.
+DEFAULT_ALLOWED_TARGET_ROOTS = ('/downloads', '/media/Music')
+
 
 class DownloadManager:
     """Manager for downloading tracks using yt-dlp"""
@@ -81,6 +86,7 @@ class DownloadManager:
         discogs_client: Any = None,
         acoustid_client: Any = None,
         musicbrainz_client: Any = None,
+        allowed_target_roots: Optional[Sequence[str]] = None,
     ):
         """
         Initialize download manager.
@@ -95,6 +101,9 @@ class DownloadManager:
         """
         self.download_dir = Path(download_dir)
         self.download_dir.mkdir(parents=True, exist_ok=True)
+        self.allowed_target_roots = tuple(
+            allowed_target_roots or DEFAULT_ALLOWED_TARGET_ROOTS
+        )
 
         # Temporary directory for downloads
         self.temp_dir = self.download_dir / 'temp'
@@ -992,6 +1001,57 @@ class DownloadManager:
 
         return filename
 
+    def resolve_target_path(
+        self,
+        target_path: str,
+        path_mapping: Optional[Dict[str, str]] = None,
+    ) -> str:
+        """Resolve and validate a destination path before any filesystem change.
+
+        Absolute paths only, and the resolved destination must stay below one
+        of ``allowed_target_roots``. Mapping is applied first so a Lidarr path
+        can still be translated to its container micro-path.
+        """
+        if not isinstance(target_path, str) or not target_path.strip():
+            raise ValueError('Target path must be a non-empty string')
+        target_path = target_path.replace('\\', '/')
+
+        if path_mapping:
+            for micro_path, lidarr_path in path_mapping.items():
+                if not isinstance(micro_path, str) or not isinstance(lidarr_path, str):
+                    continue
+                micro_norm = micro_path.replace('\\', '/')
+                lidarr_norm = lidarr_path.replace('\\', '/')
+                if not micro_norm or not lidarr_norm:
+                    continue
+                if target_path.startswith(lidarr_norm):
+                    target_path = target_path.replace(lidarr_norm, micro_norm, 1)
+                    logger.info('Path mapping applied: %s -> %s',
+                                lidarr_norm, micro_norm)
+                    break
+
+        target = Path(target_path)
+        if not target.is_absolute():
+            raise ValueError('Target path must be absolute')
+        try:
+            resolved = target.resolve(strict=False)
+        except (OSError, RuntimeError) as exc:
+            raise ValueError(f'Invalid target path: {exc}') from exc
+
+        allowed = []
+        for root in self.allowed_target_roots:
+            try:
+                allowed.append(Path(root).expanduser().resolve(strict=False))
+            except (OSError, RuntimeError):
+                continue
+        for root in allowed:
+            try:
+                resolved.relative_to(root)
+                return str(resolved)
+            except ValueError:
+                continue
+        raise ValueError('Target path is outside the allowed download/library roots')
+
     def move_to_target(
         self,
         source_file: str,
@@ -999,23 +1059,11 @@ class DownloadManager:
         path_mapping: Optional[Dict[str, str]] = None,
     ) -> str:
         """Move file to target location with path mapping"""
+        source = Path(source_file)
+        target_path = self.resolve_target_path(target_path, path_mapping)
+        target = Path(target_path)
+
         try:
-            source = Path(source_file)
-
-            target_path = target_path.replace('\\', '/')
-
-            if path_mapping:
-                for micro_path, lidarr_path in path_mapping.items():
-                    micro_path_norm = micro_path.replace('\\', '/')
-                    lidarr_path_norm = lidarr_path.replace('\\', '/')
-                    target_path_norm = target_path.replace('\\', '/')
-
-                    if target_path_norm.startswith(lidarr_path_norm):
-                        target_path = target_path_norm.replace(lidarr_path_norm, micro_path_norm, 1)
-                        logger.info(f"Path mapping applied: {lidarr_path_norm} -> {micro_path_norm}")
-                        break
-
-            target = Path(target_path)
             target.parent.mkdir(parents=True, exist_ok=True)
 
             logger.info(f"Moving file from {source} to {target}")
@@ -1024,7 +1072,7 @@ class DownloadManager:
             logger.info(f"✅ Successfully moved file to: {target}")
             return str(target)
 
-        except Exception as e:
+        except OSError as e:
             logger.error(f"❌ Error moving file to target: {e}", exc_info=True)
             return source_file
 

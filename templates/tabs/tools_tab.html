@@ -183,12 +183,16 @@ RUN apt-get update && apt-get install -y ffmpeg</code>
         <h2>🔒 API Security</h2>
         <p class="info-text">
             API token protection is optional and off by default. Enable it before exposing
-            Blissful beyond a trusted LAN/VPN. The generated userscript picks up the token
-            automatically; reinstall the userscript after changing it.
+            Blissful beyond a trusted LAN/VPN. Use a token of at least 32 characters.
+            Leave the field unchanged (or send the keep-existing marker) to keep the current
+            token; the UI cannot clear an enabled token. The generated userscript picks up
+            the token automatically; reinstall it after changing it. When authentication
+            is enabled, <code>/userscript</code> requires a token or a logged-in Blissful
+            session.
         </p>
         <div class="form-group">
-            <label for="authToken">API token (blank = disabled)</label>
-            <input type="password" id="authToken" placeholder="Leave blank to disable token protection">
+            <label for="authToken">API token (32+ characters)</label>
+            <input type="password" id="authToken" placeholder="Leave unchanged to keep the current token">
             <p class="help-text">Can also be supplied with the BLISSFUL_AUTH_TOKEN environment variable.</p>
         </div>
     </div>

@@ -335,8 +335,9 @@ sidecar and let you sign in from inside the UI:
 docker compose --profile youtube-login up -d youtube-login
 ```
 
-This starts a Chrome container with a persistent profile and exposes noVNC on
-port **7900**. Click the YouTube or YouTube Music row under **Sources →
+This starts a Chrome container with a persistent profile and binds noVNC to
+host loopback on port **7900** (use an SSH tunnel or authenticated reverse
+proxy; do not expose it to the LAN). Click the YouTube or YouTube Music row under **Sources →
 Download Sources**, then **Login with YouTube** — a window opens where you
 sign in normally (2FA included). Click **Save cookies** when done; Blissful
 reads the YouTube cookies from that browser and stores them in the masked
@@ -693,21 +694,31 @@ Before going live:
 
 Blissful has an **optional API token**, off by default. Set `auth_token` under
 **Tools → API Security**, or supply `BLISSFUL_AUTH_TOKEN` in the container
-environment (the environment value wins). When enabled:
+environment (the environment value wins). Use at least 32 characters; shorter
+values are rejected at startup and by `/api/config`. When enabled:
 
-- Every `/api/` route except `/api/health` requires `Authorization: Bearer ***  (or `X-Blissful-Token`), **regardless of Origin**.
-- The bundled web UI works because the token is rendered into each served page
-  and sent as `X-Blissful-Token` on every API call (it doubles as the CSRF
-  token). A page on another site cannot read it and cannot call Blissful's API.
-  The login-free health check stays public for Docker/uptime monitors.
-- The generated userscript carries the token, so reinstall it after changing
-  the token. Set `BLISSFUL_ALLOWED_ORIGINS` (comma-separated origins) if your
-  Lidarr URL is on a different host and the userscript needs CORS access.
+- The UI exchanges the token at `POST /api/login` for an HttpOnly,
+  SameSite=Lax session cookie. The token is no longer rendered into the page
+  or kept in JavaScript storage, and every `/api/` call (except `/api/health`)
+  is accepted with that session cookie for same-origin requests. Cross-origin
+  API requests still require the bearer token or `X-Blissful-Token`.
+- `GET /api/auth/status` reports whether a login is required and whether the
+  current browser session is authenticated. `POST /api/logout` clears it.
+- The generated userscript still embeds the token so it can call Lidarr from
+  the Lidarr origin, but `/userscript` now requires the API token or a logged-in
+  Blissful session. Reinstall the userscript after changing the token, and get
+  it from the Blissful UI (not a public URL). Set
+  `BLISSFUL_ALLOWED_ORIGINS` if your Lidarr URL is on a different host and the
+  userscript needs CORS access.
 - `/api/get-api-key` has been removed; the Lidarr "test connection" and path
   detection calls resolve saved keys server-side and never return them.
 
 The Flask debug server is also disabled (`debug=False`). If you expose Blissful
-beyond a LAN/VPN, enable the token and use a reverse proxy with HTTPS.
+beyond a LAN/VPN, enable the token and use a reverse proxy with HTTPS. Set
+`BLISSFUL_COOKIE_SECURE=1` when the UI is served over HTTPS so the session
+cookie is only sent on encrypted connections. Behind a plain-HTTP reverse proxy
+that terminates TLS, keep the cookie secure flag off or the browser will not
+send it.
 
 ## Download jobs (BLISS-11/13)
 

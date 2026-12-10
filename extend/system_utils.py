@@ -1,4 +1,4 @@
-"""
+﻿"""
 System Utilities for Blissful
 Handles system info, yt-dlp updates, and userscript generation
 """
@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -208,21 +209,31 @@ class SystemUtils:
             if lidarr_url:
                 try:
                     parsed = urlparse(lidarr_url)
-                    lidarr_host = parsed.netloc or 'localhost:8686'
-                    lidarr_scheme = parsed.scheme or 'http'
-                    
+                    host = parsed.hostname
+                    port = parsed.port
+                    if (parsed.scheme not in ('http', 'https') or not host
+                            or not re.fullmatch(r'[A-Za-z0-9.-]+', host)):
+                        raise ValueError('invalid Lidarr host')
+                    netloc = host
+                    if port and ((parsed.scheme == 'http' and port != 80)
+                                 or (parsed.scheme == 'https' and port != 443)):
+                        netloc = f'{host}:{port}'
+                    lidarr_host = netloc
+                    lidarr_scheme = parsed.scheme
+
                     logger.info(f"Parsed Lidarr - Host: {lidarr_host}, Scheme: {lidarr_scheme}")
-                    
+
                     # Create specific match patterns for configured Lidarr
-                    match_patterns = f"""// @match        {lidarr_scheme}://{lidarr_host}/*"""
-                    
+                    match_patterns = f"// @match        {lidarr_scheme}://{lidarr_host}/*"
+
                     # Also add alternate scheme
                     alt_scheme = 'https' if lidarr_scheme == 'http' else 'http'
-                    match_patterns += f"""
-// @match        {alt_scheme}://{lidarr_host}/*"""
-                    
+                    match_patterns += (
+                        f"// @match        {alt_scheme}://{lidarr_host}/*"
+                    )
+
                     logger.info(f"Generated match patterns:\n{match_patterns}")
-                    
+
                 except Exception as e:
                     logger.warning(f"Could not parse Lidarr URL: {e}")
                     # Fallback to localhost patterns
@@ -237,7 +248,7 @@ class SystemUtils:
 // @match        https://localhost:8686/*
 // @match        http://127.0.0.1:8686/*
 // @match        https://127.0.0.1:8686/*"""
-            
+
             # Replace match patterns in script
             old_patterns = """// @match        http://localhost:8686/*
 // @match        https://localhost:8686/*

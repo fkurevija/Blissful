@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import tempfile
 from extend.config_schema import normalize_config
 from pathlib import Path
 from typing import Dict, Any
@@ -8,6 +9,12 @@ from typing import Dict, Any
 from extend.state_guard import StateGuard
 
 logger = logging.getLogger(__name__)
+
+# API tokens are credentials; a short token is a configuration error, not a
+# usable secret. Keep this aligned with extend/auth.py.
+MIN_AUTH_TOKEN_LENGTH = 32
+AUTH_TOKEN_MARKERS = ('***KEEP_EXISTING***', '***MASKED***', '***')
+
 
 class ConfigManager:
     """Manager for application configuration"""
@@ -230,45 +237,79 @@ class ConfigManager:
         """Explicit operator acknowledgement: allow writes again."""
         return self._state_guard.acknowledge()
 
+    def validate_submission(self, data: Any) -> str | None:
+        """Return an error when a submitted config would weaken auth."""
+        if not isinstance(data, dict):
+            return 'Configuration body must be a JSON object'
+        value = data.get('auth_token')
+        if value is None or value in AUTH_TOKEN_MARKERS:
+            return None
+        text = str(value)
+        current = str(self.config.get('auth_token') or '')
+        if not text.strip():
+            # An empty token only stays valid when auth is already disabled;
+            # clearing an enabled token is a security downgrade and is
+            # rejected. The UI must send the keep-existing marker instead.
+            if current:
+                return 'auth_token is already set; leave it unchanged or send a new token'
+            return None
+        if len(text) < MIN_AUTH_TOKEN_LENGTH:
+            return f'auth_token must be at least {MIN_AUTH_TOKEN_LENGTH} characters'
+        return None
+
     def save_config(self, config: Dict[str, Any]) -> bool:
-        """
-        Save configuration to file
-        
-        Args:
-            config: Configuration dictionary
-            
-        Returns:
-            True if successful
-        """
+        """Save configuration atomically with owner-only permissions."""
         if not self._state_guard.can_write():
             logger.error("Refusing to write %s: corrupt config backup awaiting "
                 "explicit acknowledgement at %s",
                 self.config_file, self._state_guard.pending)
             return False
+        submission_error = self.validate_submission(config)
+        if submission_error:
+            logger.error("Refusing configuration save: %s", submission_error)
+            return False
         try:
-            # Validate configuration
             validated_config = self._validate_config(config)
-            
+
             # Environment-sourced secrets are authoritative at runtime and
             # must never be persisted to disk.
             to_disk = dict(validated_config)
             for key in self._env_keys:
                 to_disk.pop(key, None)
-            
-            # Save to file
-            with open(self.config_file, 'w') as f:
-                json.dump(to_disk, f, indent=2)
-            
+
+            self.config_file.parent.mkdir(parents=True, exist_ok=True)
+            # config.json contains API keys, tokens and YouTube cookies. Write
+            # atomically and owner-only so a partial write cannot replace a
+            # good config and the file cannot be world-readable.
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=self.config_file.name + '.', suffix='.tmp',
+                dir=str(self.config_file.parent)
+            )
+            try:
+                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    json.dump(to_disk, f, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(tmp_path, 0o600)
+                os.replace(tmp_path, self.config_file)
+                tmp_path = None
+            finally:
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except FileNotFoundError:
+                        pass
+
             # Update in-memory config (env values stay authoritative).
             self.config = validated_config
-            
+
             logger.info("Configuration saved successfully")
             return True
-            
+
         except Exception as e:
             logger.error(f"Error saving configuration: {e}")
             return False
-    
+
     @staticmethod
     def _is_mask_marker(value):
         """True when a posted value means "keep the existing secret."""
@@ -423,9 +464,25 @@ class ConfigManager:
                     'acoustid_user_key', 'youtube_cookies'):
             if key in config:
                 value = config[key]
+                if key == 'auth_token' and value in AUTH_TOKEN_MARKERS:
+                    continue
                 if value in ('***KEEP_EXISTING***', '***MASKED***'):
                     continue
                 validated[key] = str(value)
+        if 'auth_token' in config:
+            value = config['auth_token']
+            if value not in ('***KEEP_EXISTING***', '***MASKED***', '***'):
+                text = str(value)
+                current = str(self.config.get('auth_token') or '')
+                if not text.strip():
+                    if current:
+                        raise ValueError(
+                            'auth_token is already set; cannot clear it by saving an empty value'
+                        )
+                elif len(text) < MIN_AUTH_TOKEN_LENGTH:
+                    raise ValueError(
+                        f'auth_token must be at least {MIN_AUTH_TOKEN_LENGTH} characters'
+                    )
         for key in ('ca_bundle', 'pot_provider_url', 'deno_path', 'ytdlp_config_file',
                     'acoustid_fpcalc_path', 'musicbrainz_user_agent'):
             if key in config:

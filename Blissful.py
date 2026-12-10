@@ -30,7 +30,7 @@ from extend.spotify_client import SpotifyClient
 from extend.discogs_client import DiscogsClient
 from extend.acoustid_client import AcoustIDClient
 from extend.musicbrainz_client import MusicBrainzClient
-from extend.auth import install_auth, is_enabled
+from extend.auth import install_auth, is_enabled, get_token, MIN_AUTH_TOKEN_LENGTH
 from extend.job_manager import JobManager
 from extend.wanted_search import WantedSearchService
 from extend.failed_imports import FailedImportsRetry
@@ -89,6 +89,14 @@ logger.info("=" * 60)
 logger.info("📦 Initializing core managers...")
 
 config_manager = ConfigManager()
+_token = get_token(config_manager)
+if _token and len(_token) < MIN_AUTH_TOKEN_LENGTH:
+    logger.critical(
+        "auth_token is shorter than %d characters. Refusing to start: "
+        "short tokens are not accepted as credentials.",
+        MIN_AUTH_TOKEN_LENGTH,
+    )
+    sys.exit(1)
 spotify_client = SpotifyClient(config_manager)
 discogs_client = DiscogsClient(config_manager)
 acoustid_client = AcoustIDClient(config_manager)
