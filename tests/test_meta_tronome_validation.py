@@ -1,35 +1,32 @@
 """Tests for meta-tronome connection validation (save guard + Test button)."""
+import json
+
 from flask import Flask
 
 from extend import meta_tronome
 from extend.routes import register_routes
 
 
-class _FakeResp:
+class _FakePinned:
     def __init__(self, status, body=b""):
-        self.status = status
+        self.status_code = status
         self._body = body
 
-    def read(self, n=-1):
-        return self._body
+    @property
+    def text(self):
+        return self._body.decode("utf-8", "ignore")
 
-    def getcode(self):
-        return self.status
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
+    def json(self):
+        return json.loads(self.text)
 
 
 def _patch_urlopen(monkeypatch, *, status=200, body=b'{"status": "ok"}', exc=None):
-    def fake_urlopen(req, timeout=None, *a, **kw):
+    def fake_pinned(method, url, **kwargs):
         if exc is not None:
             raise exc
-        return _FakeResp(status, body)
+        return _FakePinned(status, body)
 
-    monkeypatch.setattr(meta_tronome._OPENER, "open", fake_urlopen)
+    monkeypatch.setattr(meta_tronome, "pinned_request", fake_pinned)
 
 
 # --- probe / validate unit tests ---
@@ -187,11 +184,11 @@ def test_probe_requires_allowlist_when_configured(monkeypatch):
     monkeypatch.setenv("META_TRONOME_ALLOWED_HOSTS", "good")
     calls = []
 
-    def fake_open(req, timeout=None, *a, **kw):
-        calls.append(req.full_url)
-        return _FakeResp(200, b'{"status": "ok"}')
+    def fake_pinned(method, url, **kwargs):
+        calls.append(url)
+        return _FakePinned(200, b'{"status": "ok"}')
 
-    monkeypatch.setattr(meta_tronome._OPENER, "open", fake_open)
+    monkeypatch.setattr(meta_tronome, "pinned_request", fake_pinned)
     ok, msg = meta_tronome.probe("http://evil:8080")
     assert ok is False
     assert "not in" in msg
