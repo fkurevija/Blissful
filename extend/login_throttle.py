@@ -137,3 +137,92 @@ class LoginThrottle:
         with self._connect() as conn:
             conn.execute("DELETE FROM login_attempts WHERE key = ?", (key,))
             conn.commit()
+
+
+class RedisLoginThrottle:
+    """Redis-backed shared login throttle for multi-host deployments.
+
+    The default remains SQLite. Set ``BLISSFUL_LOGIN_THROTTLE_BACKEND=redis``
+    and ``BLISSFUL_LOGIN_THROTTLE_REDIS_URL`` to use this. Startup pings Redis
+    so an unavailable throttle is a startup failure, not an open login path.
+    """
+
+    CHECK_SCRIPT = """
+        local failures = tonumber(redis.call('HGET', KEYS[1], 'failures') or '0')
+        local locked = tonumber(redis.call('HGET', KEYS[1], 'locked_until') or '0')
+        local now = tonumber(ARGV[1])
+        local max_failures = tonumber(ARGV[2])
+        if locked > now then
+            return {0, math.ceil(locked - now)}
+        end
+        if failures >= max_failures then
+            redis.call('DEL', KEYS[1])
+            return {1, 0}
+        end
+        return {1, 0}
+    """
+
+    FAIL_SCRIPT = """
+        local failures = tonumber(redis.call('HGET', KEYS[1], 'failures') or '0')
+        local first = tonumber(redis.call('HGET', KEYS[1], 'first_failure') or '0')
+        local now = tonumber(ARGV[1])
+        local max_failures = tonumber(ARGV[2])
+        local lock_seconds = tonumber(ARGV[3])
+        local retention = tonumber(ARGV[4])
+        failures = failures + 1
+        if first == 0 then first = now end
+        local locked = 0
+        if failures >= max_failures then
+            locked = now + lock_seconds
+        end
+        redis.call('HSET', KEYS[1],
+            'failures', failures,
+            'first_failure', first,
+            'locked_until', locked)
+        redis.call('EXPIRE', KEYS[1], retention)
+        return {failures, locked}
+    """
+
+    RESET_SCRIPT = "return redis.call('DEL', KEYS[1])"
+
+    def __init__(self, url: str, *, client=None):
+        if client is None:
+            try:
+                import redis  # type: ignore
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Redis login throttle requires the redis package"
+                ) from exc
+            client = redis.Redis.from_url(url, decode_responses=True)
+        self._redis = client
+        self._check = self._redis.register_script(self.CHECK_SCRIPT)
+        self._fail = self._redis.register_script(self.FAIL_SCRIPT)
+        self._reset = self._redis.register_script(self.RESET_SCRIPT)
+        # Fail closed at startup when the shared store is unreachable.
+        if hasattr(self._redis, "ping"):
+            self._redis.ping()
+
+    @staticmethod
+    def _key(key: str) -> str:
+        return f"blissful:login:{key}"
+
+    def check(self, key: str) -> tuple[bool, int]:
+        allowed, retry_after = self._check(
+            keys=[self._key(key)],
+            args=[time.time(), MAX_FAILURES],
+        )
+        return bool(allowed), int(retry_after)
+
+    def record_failure(self, key: str) -> None:
+        self._fail(
+            keys=[self._key(key)],
+            args=[
+                time.time(),
+                MAX_FAILURES,
+                LOCK_SECONDS,
+                RETENTION_SECONDS,
+            ],
+        )
+
+    def reset(self, key: str) -> None:
+        self._reset(keys=[self._key(key)], args=[])
