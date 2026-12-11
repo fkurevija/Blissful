@@ -6,14 +6,41 @@ Defines all Flask routes and integrates with manager classes
 from flask import request, jsonify, render_template, Response, session
 import logging
 import os
+from pathlib import Path
 
 from .auth import (is_enabled, login_with_token, logout_session,
                    session_authenticated, token_is_valid, is_same_origin_request)
-from .login_throttle import LoginThrottle
+from .login_throttle import LoginThrottle, RedisLoginThrottle
 from . import meta_tronome
 from .youtube_login import YouTubeLoginService
 
 logger = logging.getLogger(__name__)
+
+
+def _build_login_throttle(config_file):
+    """Create the configured throttle store, failing closed on bad config."""
+    backend = os.environ.get(
+        "BLISSFUL_LOGIN_THROTTLE_BACKEND", "sqlite"
+    ).strip().lower()
+    throttle_db = os.environ.get("BLISSFUL_LOGIN_THROTTLE_DB") or str(
+        Path(config_file).parent / "login_throttle.sqlite3")
+    if backend == "sqlite":
+        return LoginThrottle(throttle_db)
+    if backend == "redis":
+        redis_url = (os.environ.get("BLISSFUL_LOGIN_THROTTLE_REDIS_URL")
+                     or os.environ.get("REDIS_URL"))
+        if not redis_url:
+            raise RuntimeError(
+                "BLISSFUL_LOGIN_THROTTLE_BACKEND=redis requires "
+                "BLISSFUL_LOGIN_THROTTLE_REDIS_URL (or REDIS_URL)"
+            )
+        # Construction pings Redis; an unavailable shared store fails
+        # startup closed instead of leaving /api/login unthrottled.
+        return RedisLoginThrottle(redis_url)
+    raise RuntimeError(
+        f"Unknown BLISSFUL_LOGIN_THROTTLE_BACKEND={backend!r}; "
+        "use 'sqlite' or 'redis'"
+    )
 
 
 def register_routes(app, config_manager, lidarr_client, download_manager, 
@@ -41,14 +68,9 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     
     youtube_login = YouTubeLoginService()
     config_file = getattr(config_manager, "config_file", None)
-    if config_file is not None:
-        throttle_db = os.environ.get("BLISSFUL_LOGIN_THROTTLE_DB") or str(
-            config_file.parent / "login_throttle.sqlite3")
-        login_throttle = LoginThrottle(throttle_db)
-    else:
-        # Test doubles that do not model ConfigManager paths: the login
-        # route simply skips throttling rather than crashing the app.
-        login_throttle = None
+    login_throttle = (_build_login_throttle(config_file)
+                      if config_file is not None else None)
+
     def _json_object():
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -745,6 +767,14 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     @app.route('/api/test-meta-tronome', methods=['POST'])
     def test_meta_tronome():
         """Test a meta-tronome proxy URL without persisting it."""
+        # Without auth, only an explicit allowlist may use this SSRF-facing
+        # endpoint; otherwise any LAN client could probe internal services.
+        if not is_enabled(config_manager) and not meta_tronome.allowed_hosts():
+            return jsonify({
+                'success': False,
+                'error': ('Meta-tronome testing requires '
+                          'META_TRONOME_ALLOWED_HOSTS when auth is disabled.'),
+            }), 403
         try:
             data = _json_object()
             if data is None:

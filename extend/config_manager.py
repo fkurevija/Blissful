@@ -342,19 +342,27 @@ class ConfigManager:
         except Exception as exc:
             logger.error("Could not persist encrypted youtube_cookies: %s", exc)
 
-    def _write_config_disk(self, config: Dict[str, Any], *,
-                           encrypt_cookies: bool = True) -> None:
-        """Write config atomically, encrypting cookies when requested."""
+    def _config_bytes(self, config: Dict[str, Any], *,
+                           box: "CookieBox | None" = None,
+                           encrypt_cookies: bool = True) -> bytes:
+        """Serialize config to disk bytes, optionally encrypting cookies."""
         to_disk = dict(config)
-        if encrypt_cookies and self._cookie_box is not None:
+        if encrypt_cookies and (box or self._cookie_box) is not None:
             value = to_disk.get("youtube_cookies", "")
             if value:
-                to_disk["youtube_cookies"] = self._cookie_box.encrypt(str(value))
+                to_disk["youtube_cookies"] = (box or self._cookie_box).encrypt(
+                    str(value))
         # Environment-sourced secrets are authoritative at runtime and
         # must never be persisted to disk.
         for key in self._env_keys:
             to_disk.pop(key, None)
-        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        return json.dumps(to_disk, indent=2).encode("utf-8")
+
+    def _write_config_disk(self, config: Dict[str, Any], *,
+                           encrypt_cookies: bool = True) -> None:
+        """Write config atomically, encrypting cookies when requested."""
+        data = self._config_bytes(config,
+                                 encrypt_cookies=encrypt_cookies)
         # config.json contains API keys, tokens and YouTube cookies. Write
         # atomically and owner-only so a partial write cannot replace a
         # good config and the file cannot be world-readable.
@@ -363,8 +371,8 @@ class ConfigManager:
             dir=str(self.config_file.parent)
         )
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(to_disk, f, indent=2)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
             os.chmod(tmp_path, 0o600)
@@ -376,6 +384,95 @@ class ConfigManager:
                     os.unlink(tmp_path)
                 except FileNotFoundError:
                     pass
+
+    @staticmethod
+    def _atomic_write_bytes(path: Path, data: bytes) -> None:
+        fd, tmp_path = tempfile.mkstemp(
+            prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
+        )
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, path)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except FileNotFoundError:
+                    pass
+
+    def rotate_cookie_key(self, new_key: str) -> bool:
+        """Re-encrypt stored YouTube cookies with a new Fernet key.
+
+        Returns False without changing either file when the new key is invalid,
+        rotation is attempted while BLISSFUL_COOKIE_KEY supplies the key, or
+        the write/restore sequence fails. The key file and config are written
+        with a backup/restore so a failed config replace cannot leave the
+        config encrypted with an unavailable key.
+        """
+        if not isinstance(new_key, str) or not new_key.strip():
+            logger.error("Refusing cookie-key rotation: empty key")
+            return False
+        try:
+            new_box = CookieBox(new_key.strip().encode("ascii"))
+        except Exception as exc:
+            logger.error("Refusing cookie-key rotation: invalid new key: %s", exc)
+            return False
+
+        env_key = os.environ.get("BLISSFUL_COOKIE_KEY", "").strip()
+        if env_key:
+            logger.error(
+                "Refusing cookie-key rotation: BLISSFUL_COOKIE_KEY is set; "
+                "rotate the environment secret instead"
+            )
+            return False
+
+        if self._cookie_box is None:
+            logger.error("Refusing cookie-key rotation: no cookie key/cookies loaded")
+            return False
+
+        key_path = self.config_file.parent / ".cookies.key"
+        try:
+            old_key = key_path.read_bytes().strip()
+        except FileNotFoundError:
+            logger.error("Refusing cookie-key rotation: .cookies.key is missing")
+            return False
+        try:
+            new_config = dict(self.config)
+            new_config["youtube_cookies"] = str(
+                new_config.get("youtube_cookies", "") or "")
+            new_config_bytes = self._config_bytes(
+                new_config, box=new_box, encrypt_cookies=True)
+        except Exception as exc:
+            logger.error("Could not prepare rotated config: %s", exc)
+            return False
+
+        # Write the new key first, then the config. If the config replace
+        # fails, restore the key so the old config remains readable.
+        try:
+            self._atomic_write_bytes(key_path, new_key.strip().encode("ascii"))
+        except Exception as exc:
+            logger.error("Cookie-key rotation failed while writing key: %s", exc)
+            return False
+        try:
+            self._atomic_write_bytes(self.config_file, new_config_bytes)
+        except Exception as exc:
+            try:
+                self._atomic_write_bytes(key_path, old_key)
+            except Exception:
+                logger.exception("Could not restore .cookies.key after rotation failure")
+            logger.error("Cookie-key rotation failed while writing config: %s", exc)
+            return False
+
+        self._cookie_box = new_box
+        self.config = new_config
+        logger.info("Rotated YouTube cookie encryption key")
+        # Keep old key/config available for a caller that needs to roll back;
+        # they are not written to disk automatically.
+        return True
 
     def save_config(self, config: Dict[str, Any]) -> bool:
         """Save configuration atomically with owner-only permissions."""

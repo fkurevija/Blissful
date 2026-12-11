@@ -117,7 +117,14 @@ class MusicBrainzClient:
         if proxy:
             headers.update(meta_tronome.api_key_header())
         try:
-            response = requests.get(url, params=params, headers=headers, timeout=_TIMEOUT)
+            if proxy:
+                response = meta_tronome.pinned_request(
+                    "GET", url, params=params, headers=headers,
+                    timeout=_TIMEOUT,
+                )
+            else:
+                response = requests.get(
+                    url, params=params, headers=headers, timeout=_TIMEOUT)
         except Exception as exc:
             logger.debug('MusicBrainz search failed: %s', type(exc).__name__)
             return None

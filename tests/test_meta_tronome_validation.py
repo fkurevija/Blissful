@@ -1,35 +1,41 @@
 """Tests for meta-tronome connection validation (save guard + Test button)."""
+import json
+import socket
+
+import pytest
 from flask import Flask
 
 from extend import meta_tronome
 from extend.routes import register_routes
 
 
-class _FakeResp:
+class _FakePinned:
     def __init__(self, status, body=b""):
-        self.status = status
+        self.status_code = status
         self._body = body
 
-    def read(self, n=-1):
-        return self._body
+    @property
+    def text(self):
+        return self._body.decode("utf-8", "ignore")
 
-    def getcode(self):
-        return self.status
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
+    def json(self):
+        return json.loads(self.text)
 
 
 def _patch_urlopen(monkeypatch, *, status=200, body=b'{"status": "ok"}', exc=None):
-    def fake_urlopen(req, timeout=None, *a, **kw):
+    def fake_pinned(method, url, **kwargs):
         if exc is not None:
             raise exc
-        return _FakeResp(status, body)
+        return _FakePinned(status, body)
 
-    monkeypatch.setattr(meta_tronome._OPENER, "open", fake_urlopen)
+    monkeypatch.setattr(meta_tronome, "pinned_request", fake_pinned)
+
+
+@pytest.fixture(autouse=True)
+def _allow_test_proxy(monkeypatch):
+    # Test fixtures use the "proxy" hostname for a stub; allow it for SSRF
+    # validation while keeping the production default (no private hosts).
+    monkeypatch.setenv("META_TRONOME_ALLOWED_HOSTS", "proxy")
 
 
 # --- probe / validate unit tests ---
@@ -164,37 +170,46 @@ def test_save_accepts_reachable_proxy(monkeypatch):
     assert cm.saved['meta_tronome_url'] == 'http://proxy:8080'
 
 def test_probe_blocks_cloud_metadata_without_network(monkeypatch):
-    def fail_open(*args, **kwargs):
+    def fail_pinned(*args, **kwargs):
         raise AssertionError("network access attempted for blocked metadata host")
 
-    monkeypatch.setattr(meta_tronome._OPENER, "open", fail_open)
+    monkeypatch.setattr(meta_tronome, "pinned_request", fail_pinned)
     ok, msg = meta_tronome.probe("http://metadata.google.internal/health")
     assert ok is False
     assert "metadata" in msg.lower()
 
 
 def test_probe_blocks_link_local_without_network(monkeypatch):
-    def fail_open(*args, **kwargs):
+    def fail_pinned(*args, **kwargs):
         raise AssertionError("network access attempted for link-local host")
 
-    monkeypatch.setattr(meta_tronome._OPENER, "open", fail_open)
+    monkeypatch.setattr(meta_tronome, "pinned_request", fail_pinned)
     ok, msg = meta_tronome.probe("http://169.254.169.254/latest/meta-data/")
     assert ok is False
+    assert "loopback/private" in msg.lower()
     assert "link-local" in msg.lower()
 
 
-def test_probe_requires_allowlist_when_configured(monkeypatch):
+def test_probe_blocks_unlisted_private_when_allowlist_configured(monkeypatch):
     monkeypatch.setenv("META_TRONOME_ALLOWED_HOSTS", "good")
     calls = []
+    real_getaddrinfo = socket.getaddrinfo
 
-    def fake_open(req, timeout=None, *a, **kw):
-        calls.append(req.full_url)
-        return _FakeResp(200, b'{"status": "ok"}')
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host == "evil":
+            return real_getaddrinfo("10.0.0.1", port, *args, **kwargs)
+        return real_getaddrinfo(host, port, *args, **kwargs)
 
-    monkeypatch.setattr(meta_tronome._OPENER, "open", fake_open)
+    monkeypatch.setattr(meta_tronome.socket, "getaddrinfo", fake_getaddrinfo)
+
+    def fake_pinned(method, url, **kwargs):
+        calls.append(url)
+        return _FakePinned(200, b'{"status": "ok"}')
+
+    monkeypatch.setattr(meta_tronome, "pinned_request", fake_pinned)
     ok, msg = meta_tronome.probe("http://evil:8080")
     assert ok is False
-    assert "not in" in msg
+    assert "loopback/private" in msg.lower()
     assert calls == []
     assert meta_tronome.probe("http://good:8080")[0] is True
     assert calls == ["http://good:8080/health"]

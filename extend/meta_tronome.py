@@ -20,9 +20,12 @@ stays single-endpoint (A).
 from __future__ import annotations
 
 import ipaddress
+import http.client
 import json
 import logging
 import os
+import socket
+import ssl
 import urllib.parse
 import urllib.request
 
@@ -58,6 +61,28 @@ def _allowed_hosts() -> set:
         if part.strip()
     }
 
+
+def allowed_hosts() -> set:
+    """Return the explicit meta-tronome host/IP allowlist."""
+    return _allowed_hosts()
+
+
+def _is_blocked_ip(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    """True for loopback, private, CGNAT, link-local, reserved, multicast."""
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return _is_blocked_ip(addr.ipv4_mapped)
+    return bool(
+        addr.is_loopback
+        or addr.is_link_local
+        or addr.is_unspecified
+        or addr.is_multicast
+        or addr.is_private
+        or addr.is_reserved
+        or not addr.is_global
+    )
+
 def _destination_error(url: str) -> str | None:
     """Return a rejection reason for a meta-tronome destination, if any.
 
@@ -79,13 +104,160 @@ def _destination_error(url: str) -> str | None:
         ip = ipaddress.ip_address(host)
     except ValueError:
         ip = None
-    if ip is not None and (ip.is_link_local or ip.is_unspecified or ip.is_multicast):
-        return "That destination is a link-local or reserved address and is not allowed."
     allowed = _allowed_hosts()
-    if allowed and host not in allowed:
-        return f"Host {host!r} is not in {_ALLOWED_HOSTS_ENV}."
+    allowlisted = host in allowed
+    if ip is not None:
+        if _is_blocked_ip(ip) and not allowlisted:
+            return ("That destination is a loopback/private/link-local/reserved "
+                    "address and is not allowed (use META_TRONOME_ALLOWED_HOSTS "
+                    "for an explicit internal proxy).")
+        return None
+    if allowlisted:
+        return None
+    # Not allowlisted: resolve once and reject loopback/private/CGNAT/
+    # link-local/reserved/multicast addresses. Public destinations remain
+    # allowed; the allowlist is an exception for internal proxies, not an
+    # exclusive egress allowlist.
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return "That URL is not valid (invalid port)."
+    try:
+        _pinned_ips(host, port)
+    except ValueError as exc:
+        return str(exc)
     return None
 
+
+
+class _PinnedResponse:
+    def __init__(self, status: int, headers, body: bytes):
+        self.status_code = status
+        self.headers = dict(headers or [])
+        self._body = body
+
+    @property
+    def text(self) -> str:
+        return self._body.decode("utf-8", "replace")
+
+    def json(self):
+        return json.loads(self._body)
+
+    def getheader(self, name: str, default=None):
+        return self.headers.get(name, default)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection that dials an IP but verifies the original hostname."""
+
+    def __init__(self, host, port=None, *, server_hostname=None, **kwargs):
+        self._server_hostname = server_hostname or host
+        super().__init__(host, port, **kwargs)
+
+    def connect(self):
+        self.sock = self._create_connection(
+            (self.host, self.port), self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(
+            self.sock, server_hostname=self._server_hostname)
+        if self._tunnel_host:
+            self._tunnel()
+
+
+def _pinned_ips(host: str, port: int) -> list[str]:
+    """Resolve all addresses and reject loopback/private/reserved destinations.
+
+    An explicit allowlist entry can permit an internal proxy host/IP; cloud
+    metadata hostnames are always rejected. Resolving once and connecting to
+    the returned addresses is what closes the DNS-rebinding TOCTOU gap;
+    re-resolving at connect time would reopen it.
+    """
+    allowed = _allowed_hosts()
+    allowlisted = host in allowed
+    if host.lower().rstrip(".") in _METADATA_HOSTNAMES:
+        raise ValueError(f"Refusing to resolve cloud metadata host {host}")
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve {host}: {exc}") from exc
+    ips: list[str] = []
+    for _family, _type, _proto, _canoin, sockaddr in infos:
+        raw = str(sockaddr[0])
+        try:
+            addr = ipaddress.ip_address(raw.split("%", 1)[0])
+        except ValueError:
+            continue
+        if _is_blocked_ip(addr) and not allowlisted:
+            raise ValueError(
+                f"Resolved {host} to a loopback/private/link-local/reserved "
+                f"address: {raw}"
+            )
+        if raw not in ips:
+            ips.append(raw)
+    if not ips:
+        raise ValueError(f"Could not resolve {host} to a usable address")
+    return ips
+
+
+def pinned_request(method: str, url: str, *,
+                   params=None, data=None, headers=None,
+                   timeout: float = _TIMEOUT) -> _PinnedResponse:
+    """Perform a GET/POST to a validated URL without a second DNS lookup.
+
+    Use this for meta-tronome traffic: the destination is validated, resolved,
+    and the connection is made to the selected address. A normal ``requests``
+    call would resolve again after validation, allowing a short-TTL DNS answer
+    to change destination between check and connect.
+    """
+    error = _destination_error(url)
+    if error:
+        raise ValueError(error)
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname
+    if not host:
+        raise ValueError("That URL is not valid.")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    ip = _pinned_ips(host, port)[0]
+
+    path = parsed.path or "/"
+    query = parsed.query
+    if params is not None:
+        encoded = urllib.parse.urlencode(params, doseq=True)
+        query = f"{query}&{encoded}" if query else encoded
+    if query:
+        path = f"{path}?{query}"
+
+    merged_headers = dict(headers or {})
+    merged_headers.setdefault("Accept-Encoding", "identity")
+    host_header = host
+    if port not in (80, 443):
+        host_header = f"{host}:{port}"
+    merged_headers.setdefault("Host", host_header)
+
+    body = None
+    if data is not None:
+        if isinstance(data, dict):
+            body = urllib.parse.urlencode(data, doseq=True)
+            merged_headers.setdefault(
+                "Content-Type", "application/x-www-form-urlencoded")
+        else:
+            body = data
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    if body is not None:
+        merged_headers["Content-Length"] = str(len(body))
+
+    if parsed.scheme == "https":
+        conn = _PinnedHTTPSConnection(
+            ip, port, timeout=timeout, server_hostname=host)
+    else:
+        conn = http.client.HTTPConnection(ip, port, timeout=timeout)
+    try:
+        conn.request(method.upper(), path, body=body, headers=merged_headers)
+        response = conn.getresponse()
+        return _PinnedResponse(response.status, response.getheaders(),
+                               response.read())
+    finally:
+        conn.close()
 
 
 def api_key_header() -> dict:
@@ -120,10 +292,14 @@ def probe(url, timeout=_TIMEOUT):
     if error:
         return False, error
     try:
-        req = urllib.request.Request(f"{base}{_HEALTH_PATH}", headers={"User-Agent": _USER_AGENT})
-        with _OPENER.open(req, timeout=timeout) as resp:
-            status = getattr(resp, "status", None) or resp.getcode()
-            body = resp.read(4096).decode("utf-8", "ignore")
+        response = pinned_request(
+            "GET", f"{base}{_HEALTH_PATH}",
+            headers={"User-Agent": _USER_AGENT}, timeout=timeout,
+        )
+        status = response.status_code
+        body = response.text
+    except ValueError as exc:
+        return False, str(exc)
     except Exception as exc:  # noqa: BLE001 - report any failure as unreachable
         logger.debug("meta-tronome probe to %s failed: %s", base, exc)
         return False, f"Could not reach the meta-tronome proxy at {base} ({type(exc).__name__})."

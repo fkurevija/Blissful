@@ -186,8 +186,14 @@ class AcoustIDClient:
         if not proxy:
             self._rate_limiter.acquire(_AC_SERVICE)
         try:
-            response = requests.post(
-                url, data=data, headers=headers, timeout=_TIMEOUT)
+            if proxy:
+                response = meta_tronome.pinned_request(
+                    "POST", url, data=data, headers=headers,
+                    timeout=_TIMEOUT,
+                )
+            else:
+                response = requests.post(
+                    url, data=data, headers=headers, timeout=_TIMEOUT)
         except Exception as exc:
             logger.debug('AcoustID lookup failed: %s', type(exc).__name__)
             return None

@@ -8,6 +8,7 @@ import pytest
 APP_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP_DIR))
 
+import extend.login_throttle as throttle_module  # noqa: E402
 from flask import Flask  # noqa: E402
 
 from extend.auth import install_auth  # noqa: E402
@@ -30,8 +31,11 @@ class _SystemUtils:
         return {}
 
 
-def _make_app(tmp_path, monkeypatch):
-    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', TOKEN)
+def _make_app(tmp_path, monkeypatch, *, auth=True):
+    if auth:
+        monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', TOKEN)
+    else:
+        monkeypatch.delenv('BLISSFUL_AUTH_TOKEN', raising=False)
     monkeypatch.setenv('BLISSFUL_LOGIN_THROTTLE_DB',
                        str(tmp_path / 'throttle.sqlite3'))
     cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
@@ -127,3 +131,50 @@ def test_throttle_state_is_shared_across_app_instances(tmp_path, monkeypatch):
     with second.test_client() as client:
         # A second worker/process must see the first worker's failures.
         assert _login(client, TOKEN).status_code == 429
+
+
+def test_sqlite_throttle_window_resets_after_fifteen_minutes(tmp_path, monkeypatch):
+    now = [1_000_000.0]
+    monkeypatch.setattr(throttle_module.time, 'time', lambda: now[0])
+    throttle = throttle_module.LoginThrottle(tmp_path / 'throttle.sqlite3')
+    key = '203.0.113.10'
+
+    for _ in range(9):
+        throttle.record_failure(key)
+    now[0] += throttle_module.WINDOW_SECONDS + 1
+    for _ in range(9):
+        throttle.record_failure(key)
+
+    # Nine failures in the new window must not inherit the old window's count.
+    allowed, retry_after = throttle.check(key)
+    assert allowed is True
+    assert retry_after == 0
+
+
+def test_sqlite_lock_expiry_resets_counter(tmp_path, monkeypatch):
+    now = [2_000_000.0]
+    monkeypatch.setattr(throttle_module.time, 'time', lambda: now[0])
+    throttle = throttle_module.LoginThrottle(tmp_path / 'throttle.sqlite3')
+    key = '203.0.113.11'
+
+    for _ in range(throttle_module.MAX_FAILURES):
+        throttle.record_failure(key)
+    assert throttle.check(key)[0] is False
+
+    now[0] += throttle_module.LOCK_SECONDS + 1
+    allowed, retry_after = throttle.check(key)
+    assert allowed is True
+    assert retry_after == 0
+
+
+def test_meta_tronome_test_requires_allowlist_when_auth_disabled(
+        tmp_path, monkeypatch):
+    monkeypatch.delenv('META_TRONOME_ALLOWED_HOSTS', raising=False)
+    app = _make_app(tmp_path, monkeypatch, auth=False)
+    with app.test_client() as client:
+        resp = client.post(
+            '/api/test-meta-tronome',
+            json={'url': 'http://127.0.0.1:1234/health'},
+        )
+        assert resp.status_code == 403
+        assert 'ALLOWED_HOSTS' in resp.get_json()['error']

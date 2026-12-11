@@ -142,8 +142,14 @@ class DiscogsClient:
         if not proxy:
             self._rate_limiter.acquire(_DG_SERVICE)
         try:
-            response = requests.get(
-                url, params=params, headers=headers, timeout=_TIMEOUT)
+            if proxy:
+                response = meta_tronome.pinned_request(
+                    "GET", url, params=params, headers=headers,
+                    timeout=_TIMEOUT,
+                )
+            else:
+                response = requests.get(
+                    url, params=params, headers=headers, timeout=_TIMEOUT)
         except Exception as exc:
             logger.debug('Discogs search failed: %s', type(exc).__name__)
             return None

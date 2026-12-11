@@ -16,6 +16,9 @@ from extend.musicbrainz_client import MusicBrainzClient
 def _clean(monkeypatch):
     meta_tronome.reset_resolution()
     monkeypatch.delenv(meta_tronome.AUTO_ENV, raising=False)
+    # Fixtures use short hostnames for stub endpoints; allow them so SSRF
+    # validation does not reject the test setup itself.
+    monkeypatch.setenv("META_TRONOME_ALLOWED_HOSTS", "p,s,meta-tronome")
     yield
     meta_tronome.reset_resolution()
 

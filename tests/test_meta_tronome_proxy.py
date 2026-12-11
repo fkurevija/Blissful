@@ -15,6 +15,7 @@ import pytest
 APP_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(APP_DIR))
 
+from extend import meta_tronome  # noqa: E402
 from extend.acoustid_client import AcoustIDClient  # noqa: E402
 from extend.config_manager import ConfigManager  # noqa: E402
 from extend.discogs_client import DiscogsClient  # noqa: E402
@@ -32,6 +33,12 @@ AC_PROXY = 'http://proxy:8080/proxy/acoustid/v2/lookup'
 MB_SERVICE = 'musicbrainz.org'
 DG_SERVICE = 'api.discogs.com'
 AC_SERVICE = 'api.acoustid.org'
+
+
+@pytest.fixture(autouse=True)
+def _allow_test_proxy(monkeypatch):
+    # The stub proxy hostname must not trip the SSRF allowlist.
+    monkeypatch.setenv("META_TRONOME_ALLOWED_HOSTS", "proxy")
 
 
 class FakeLimiter:
@@ -81,6 +88,19 @@ def _capture_post(captured, response):
     return fake_post
 
 
+def _capture_pinned(response, captured=None):
+    if captured is None:
+        captured = {}
+
+    def fake(method, url, *, params=None, data=None, headers=None, timeout=None):
+        captured['url'] = url
+        captured['method'] = method
+        captured['params'] = params
+        captured['data'] = data
+        return response
+    return fake, captured
+
+
 MB_PAYLOAD = {'recordings': [{
     'id': 'rec1', 'title': 'Song', 'length': 200000,
     'artist-credit': [{'artist': {'name': 'Artist'}}],
@@ -108,7 +128,8 @@ def test_mb_proxy_routes_and_bypasses_limiter(monkeypatch):
                                'meta_tronome_url': 'http://proxy:8080/'})
     limiter = _fake_limiter(client)
     captured = {}
-    monkeypatch.setattr('requests.get', _capture_get(captured, FakeResponse(MB_PAYLOAD)))
+    fake, captured = _capture_pinned(FakeResponse(MB_PAYLOAD), captured)
+    monkeypatch.setattr(meta_tronome, "pinned_request", fake)
 
     meta = client.resolve_track('Artist', 'Song', album='Album')
     assert captured['url'] == MB_PROXY  # trailing slash on the base is normalized
@@ -147,7 +168,10 @@ def test_mb_proxy_429_does_not_backoff_locally(monkeypatch):
     client = MusicBrainzClient({'meta_tronome_enabled': True,
                                'meta_tronome_url': 'http://proxy:8080'})
     limiter = _fake_limiter(client)
-    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(status_code=429))
+    monkeypatch.setattr(
+        meta_tronome, "pinned_request",
+        lambda *a, **k: FakeResponse(status_code=429),
+    )
 
     assert client.resolve_track('Artist', 'Song') is None
     assert limiter.acquired == [] and limiter.backed_off == []
@@ -190,7 +214,8 @@ def test_dg_proxy_routes_and_bypasses_limiter(monkeypatch):
     client = _dg_client(meta_tronome_enabled=True, meta_tronome_url='http://proxy:8080')
     limiter = _fake_limiter(client)
     captured = {}
-    monkeypatch.setattr('requests.get', _capture_get(captured, FakeResponse(DG_PAYLOAD)))
+    fake, captured = _capture_pinned(FakeResponse(DG_PAYLOAD), captured)
+    monkeypatch.setattr(meta_tronome, "pinned_request", fake)
 
     meta = client.resolve_track('Artist', 'Song', album='Album', year=2020)
     assert captured['url'] == DG_PROXY
@@ -213,7 +238,10 @@ def test_dg_direct_uses_local_limiter(monkeypatch):
 def test_dg_proxy_429_does_not_backoff_locally(monkeypatch):
     client = _dg_client(meta_tronome_enabled=True, meta_tronome_url='http://proxy:8080')
     limiter = _fake_limiter(client)
-    monkeypatch.setattr('requests.get', lambda *a, **k: FakeResponse(status_code=429))
+    monkeypatch.setattr(
+        meta_tronome, "pinned_request",
+        lambda *a, **k: FakeResponse(status_code=429),
+    )
 
     assert client.resolve_track('Artist', 'Song') is None
     assert limiter.acquired == [] and limiter.backed_off == []
@@ -234,7 +262,8 @@ def test_ac_proxy_routes_and_bypasses_limiter(monkeypatch):
     client = _ac_client(meta_tronome_enabled=True, meta_tronome_url='http://proxy:8080')
     limiter = _fake_limiter(client)
     captured = {}
-    monkeypatch.setattr('requests.post', _capture_post(captured, FakeResponse(AC_PAYLOAD)))
+    fake, captured = _capture_pinned(FakeResponse(AC_PAYLOAD), captured)
+    monkeypatch.setattr(meta_tronome, "pinned_request", fake)
 
     meta = client.lookup('fingerprint', 200)
     assert captured['url'] == AC_PROXY

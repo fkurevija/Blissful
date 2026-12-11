@@ -385,6 +385,18 @@ troubleshooting.
 Use a dedicated Google account. The exported cookies include YouTube session
 cookies and should be treated as secrets.
 
+To rotate the encryption key without re-login, run:
+
+```bash
+python scripts/rotate_cookie_key.py /path/to/config.json
+```
+
+It prompts for a new Fernet key (or reads `BLISSFUL_COOKIE_KEY_NEW`) and
+re-encrypts the stored cookies, replacing `.cookies.key` and `config.json`
+atomically with restore-on-failure. If `BLISSFUL_COOKIE_KEY` is set in the
+environment, rotation is refused: rotate the environment secret instead. Keep
+the old key/config available until you have verified a login/download.
+
 
 ### **Search Depth**
 
@@ -526,8 +538,10 @@ export BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music"]'
 | `WANTED_SEARCH_TIMEOUT_MINUTES` | `10` | Legacy setting retained for compatibility; the command poll uses `LIDARR_COMMAND_TIMEOUT_MINUTES` |
 | `BLISSFUL_ALLOWED_TARGET_ROOTS` | unset (defaults `/downloads`, `/media/Music`) | JSON array of absolute download/library write roots; environment value wins over config.json and is not persisted |
 | `BLISSFUL_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for login throttling; enable only behind a trusted proxy |
-| `META_TRONOME_ALLOWED_HOSTS` | unset | Comma-separated meta-tronome host/IP allowlist; unset blocks only metadata/link-local |
+| `META_TRONOME_ALLOWED_HOSTS` | unset | Comma-separated host/IP allowlist for internal/private meta-tronome destinations. Unset blocks loopback/private/CGNAT/link-local/reserved/multicast and cloud metadata; add the private proxy host/IP when needed. Cloud metadata is always blocked. |
 | `BLISSFUL_REQUIRE_AUTH` | `false` | Refuse to start when `auth_token` is empty (fail closed) |
+| `BLISSFUL_LOGIN_THROTTLE_BACKEND` | `sqlite` | `sqlite` (local/shared file) or `redis` (multi-host shared throttle) |
+| `BLISSFUL_LOGIN_THROTTLE_REDIS_URL` | unset | Redis URL used when backend is `redis`; required and fail-closed if missing |
 | `BLISSFUL_COOKIE_KEY` | unset | Fernet key for encrypting `youtube_cookies`; otherwise a `0600` `.cookies.key` is created |
 | `PREFER_BLISSFUL_FOR_WANTED` | `true` | After Lidarr search, gap-fill still-missing albums via Blissful |
 
@@ -613,7 +627,7 @@ services:
       - blissful-network
 
   blissful-pot:  # no host port; fixes YouTube + YouTube Music 403s
-    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    image: brainicism/bgutil-ytdlp-pot-provider@sha256:d7d34108b76e52c7d3b575fe9e797e4bf41c1b2a08f80c5292eff6f851ce8472
     networks:
       - blissful-network
 ```
