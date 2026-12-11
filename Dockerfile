@@ -2,7 +2,7 @@
 # Self-contained image: Deno 2.x + yt-dlp + PO-token provider are baked in,
 # so YouTube and YouTube Music 403s are fixed automatically when this
 # Dockerfile is used to build the image.
-FROM python:3.11-slim AS base
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS base
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         gosu \
         passwd \
+    && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Deno 2.x - JavaScript runtime yt-dlp uses for YouTube's JS challenges.
