@@ -232,7 +232,7 @@ Trivy (`aquasecurity/trivy-action@0.35.0`, CRITICAL/HIGH, ignore-unfixed).
 The Dockerfile pins the Python base by digest and upgrades Debian packages;
 compose pins the PO-token sidecar and Selenium Chrome by digest. The image
 build with those pins succeeds, and a local Trivy 0.69.3 scan reports no
-CRITICAL/HIGH findings; the CI job's GitHub run still needs a green check.
+CRITICAL/HIGH findings; the branch's CI run is green.
 
 ### S-18 — Windows permission behavior (Low, fixed with test)
 
@@ -269,7 +269,7 @@ Manual checks performed:
 - Meta-tronome probes/requests block cloud-metadata/link-local destinations before network access, honor `META_TRONOME_ALLOWED_HOSTS`, and resolve once before connecting so a later rebinding cannot change the destination (first-valid-address and any-link-local rejection tests).
 - `youtube_cookies` is encrypted in `config.json` and decrypted in memory; legacy plaintext is migrated on load. `rotate_cookie_key`/the rotation script re-encrypts and atomically replaces key/config with restore-on-failure; rotation is refused when `BLISSFUL_COOKIE_KEY` is set.
 - Windows config, `.secret_key`, and `.cookies.key` ACLs have no `Users`/`Everyone`/`AUTHENTICATED_USERS` entry in the new ACL test (Windows-only).
-- `pip-audit -r requirements.txt` reports no known vulnerabilities after dependency upgrades; `cryptography` is pinned to 50.0.2 and `setuptools` to 84.2.1. The Dockerfile/compose images are pinned by digest and the Docker build succeeds with those pins. A local Trivy 0.69.3 scan of the rebuilt image reports no CRITICAL/HIGH findings; the CI job is added, but its GitHub run still needs a green check.
+- `pip-audit -r requirements.txt` reports no known vulnerabilities after dependency upgrades; `cryptography` is pinned to 50.0.2 and `setuptools` to 84.2.1. The Dockerfile/compose images are pinned by digest and the Docker build succeeds with those pins. A local Trivy 0.69.3 scan of the rebuilt image reports no CRITICAL/HIGH findings; the branch CI run is green.
 - noVNC is bound to `127.0.0.1` in compose.
 
 ## Migration and operational checklist
@@ -290,7 +290,7 @@ Manual checks performed:
 - **UNVERIFIED:** A dynamic XSS payload from a real Lidarr/MusicBrainz search response was not replayed through the browser; the fix is code-level (DOM text) and reviewed, but an end-to-end browser test with a malicious artist payload would be stronger.
 - **UNVERIFIED:** A real meta-tronome deployment and a live rebinding target were not exercised; the pinning unit test uses a local listener and a fake resolver to prove the first valid address is used and any link-local address is rejected.
 - **UNVERIFIED:** Windows ACL/config behavior is covered by the new `icacls` test for `.secret_key`/`.cookies.key` on Windows, but the noVNC loopback binding in a real Docker Desktop/network namespace was not exercised.
-- **UNVERIFIED:** The Trivy job has not run in GitHub yet; the rebuilt image scanned locally with Trivy 0.69.3 is clean at CRITICAL/HIGH, and `pip-audit` on requirements is clean.
+- The rebuilt image scanned locally with Trivy 0.69.3 is clean at CRITICAL/HIGH, and `pip-audit` on requirements is clean; the branch CI run (including the image scan job) is green at `f927eee`. Re-run the scan after any image/dependency change.
 - **UNVERIFIED:** Provider login/request flow was tested with stubs, not real Jellyfin/Emby/Plex accounts. Multi-host Redis throttle was smoke-tested against a real Redis 7 container (lock/reset) but a real multi-host deployment/HA was not.
 - **UNVERIFIED:** Cookie encryption/rotation was tested with synthetic cookies, not a live YouTube login/key-rotation flow.
 
@@ -302,7 +302,7 @@ These are operational/live checks that remain open; they are not replaced by uni
 - Live YouTube: exercise the `youtube-login` profile and a real login/key-rotation flow before relying on encrypted cookie storage.
 - Provider accounts: exercise real Jellyfin/Emby/Plex login flows; current tests use stubs.
 - DNS rebinding/TOCTOU: meta-tronome requests now pin the validated IP; keep the proxy behind network restrictions and configure `META_TRONOME_ALLOWED_HOSTS` when possible.
-- Image: digest pins and the CI Trivy job are in place; the rebuilt image scanned clean locally at CRITICAL/HIGH. Run the scan on the PR and triage any findings before release.
+- Image: digest pins and the CI Trivy job are in place; the rebuilt image scanned clean locally at CRITICAL/HIGH and the branch CI run is green. Re-run the scan after any image/dependency change and triage any findings.
 - noVNC: use an SSH tunnel or authenticated reverse proxy; the loopback binding is in compose, not a real Docker Desktop network test.
 - S-20: auth is still disabled by default; set a 32+ token, `BLISSFUL_REQUIRE_AUTH=1`, and HTTPS/reverse-proxy auth before exposing beyond LAN/VPN.
 
