@@ -35,6 +35,12 @@ DG_SERVICE = 'api.discogs.com'
 AC_SERVICE = 'api.acoustid.org'
 
 
+@pytest.fixture(autouse=True)
+def _allow_test_proxy(monkeypatch):
+    # The stub proxy hostname must not trip the SSRF allowlist.
+    monkeypatch.setenv("META_TRONOME_ALLOWED_HOSTS", "proxy")
+
+
 class FakeLimiter:
     """Records limiter calls instead of touching the shared state file."""
 

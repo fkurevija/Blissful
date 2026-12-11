@@ -538,7 +538,7 @@ export BLISSFUL_ALLOWED_TARGET_ROOTS='["/downloads","/media/Music"]'
 | `WANTED_SEARCH_TIMEOUT_MINUTES` | `10` | Legacy setting retained for compatibility; the command poll uses `LIDARR_COMMAND_TIMEOUT_MINUTES` |
 | `BLISSFUL_ALLOWED_TARGET_ROOTS` | unset (defaults `/downloads`, `/media/Music`) | JSON array of absolute download/library write roots; environment value wins over config.json and is not persisted |
 | `BLISSFUL_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for login throttling; enable only behind a trusted proxy |
-| `META_TRONOME_ALLOWED_HOSTS` | unset | Comma-separated meta-tronome host/IP allowlist; unset blocks only metadata/link-local |
+| `META_TRONOME_ALLOWED_HOSTS` | unset | Comma-separated host/IP allowlist for internal/private meta-tronome destinations. Unset blocks loopback/private/CGNAT/link-local/reserved/multicast and cloud metadata; add the private proxy host/IP when needed. Cloud metadata is always blocked. |
 | `BLISSFUL_REQUIRE_AUTH` | `false` | Refuse to start when `auth_token` is empty (fail closed) |
 | `BLISSFUL_LOGIN_THROTTLE_BACKEND` | `sqlite` | `sqlite` (local/shared file) or `redis` (multi-host shared throttle) |
 | `BLISSFUL_LOGIN_THROTTLE_REDIS_URL` | unset | Redis URL used when backend is `redis`; required and fail-closed if missing |

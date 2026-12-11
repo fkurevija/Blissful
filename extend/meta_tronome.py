@@ -61,6 +61,28 @@ def _allowed_hosts() -> set:
         if part.strip()
     }
 
+
+def allowed_hosts() -> set:
+    """Return the explicit meta-tronome host/IP allowlist."""
+    return _allowed_hosts()
+
+
+def _is_blocked_ip(
+    addr: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    """True for loopback, private, CGNAT, link-local, reserved, multicast."""
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return _is_blocked_ip(addr.ipv4_mapped)
+    return bool(
+        addr.is_loopback
+        or addr.is_link_local
+        or addr.is_unspecified
+        or addr.is_multicast
+        or addr.is_private
+        or addr.is_reserved
+        or not addr.is_global
+    )
+
 def _destination_error(url: str) -> str | None:
     """Return a rejection reason for a meta-tronome destination, if any.
 
@@ -82,11 +104,28 @@ def _destination_error(url: str) -> str | None:
         ip = ipaddress.ip_address(host)
     except ValueError:
         ip = None
-    if ip is not None and (ip.is_link_local or ip.is_unspecified or ip.is_multicast):
-        return "That destination is a link-local or reserved address and is not allowed."
     allowed = _allowed_hosts()
-    if allowed and host not in allowed:
-        return f"Host {host!r} is not in {_ALLOWED_HOSTS_ENV}."
+    allowlisted = host in allowed
+    if ip is not None:
+        if _is_blocked_ip(ip) and not allowlisted:
+            return ("That destination is a loopback/private/link-local/reserved "
+                    "address and is not allowed (use META_TRONOME_ALLOWED_HOSTS "
+                    "for an explicit internal proxy).")
+        return None
+    if allowlisted:
+        return None
+    # Not allowlisted: resolve once and reject loopback/private/CGNAT/
+    # link-local/reserved/multicast addresses. Public destinations remain
+    # allowed; the allowlist is an exception for internal proxies, not an
+    # exclusive egress allowlist.
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return "That URL is not valid (invalid port)."
+    try:
+        _pinned_ips(host, port)
+    except ValueError as exc:
+        return str(exc)
     return None
 
 
@@ -125,11 +164,17 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 
 def _pinned_ips(host: str, port: int) -> list[str]:
-    """Resolve all addresses and reject any link-local/reserved destination.
+    """Resolve all addresses and reject loopback/private/reserved destinations.
 
-    Resolving once and connecting to the returned address is what closes the
-    DNS-rebinding TOCTOU gap; re-resolving at connect time would reopen it.
+    An explicit allowlist entry can permit an internal proxy host/IP; cloud
+    metadata hostnames are always rejected. Resolving once and connecting to
+    the returned addresses is what closes the DNS-rebinding TOCTOU gap;
+    re-resolving at connect time would reopen it.
     """
+    allowed = _allowed_hosts()
+    allowlisted = host in allowed
+    if host.lower().rstrip(".") in _METADATA_HOSTNAMES:
+        raise ValueError(f"Refusing to resolve cloud metadata host {host}")
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
@@ -141,9 +186,10 @@ def _pinned_ips(host: str, port: int) -> list[str]:
             addr = ipaddress.ip_address(raw.split("%", 1)[0])
         except ValueError:
             continue
-        if addr.is_link_local or addr.is_unspecified or addr.is_multicast:
+        if _is_blocked_ip(addr) and not allowlisted:
             raise ValueError(
-                f"Resolved {host} to a link-local or reserved address: {raw}"
+                f"Resolved {host} to a loopback/private/link-local/reserved "
+                f"address: {raw}"
             )
         if raw not in ips:
             ips.append(raw)
@@ -252,6 +298,8 @@ def probe(url, timeout=_TIMEOUT):
         )
         status = response.status_code
         body = response.text
+    except ValueError as exc:
+        return False, str(exc)
     except Exception as exc:  # noqa: BLE001 - report any failure as unreachable
         logger.debug("meta-tronome probe to %s failed: %s", base, exc)
         return False, f"Could not reach the meta-tronome proxy at {base} ({type(exc).__name__})."

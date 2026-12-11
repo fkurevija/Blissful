@@ -767,6 +767,14 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
     @app.route('/api/test-meta-tronome', methods=['POST'])
     def test_meta_tronome():
         """Test a meta-tronome proxy URL without persisting it."""
+        # Without auth, only an explicit allowlist may use this SSRF-facing
+        # endpoint; otherwise any LAN client could probe internal services.
+        if not is_enabled(config_manager) and not meta_tronome.allowed_hosts():
+            return jsonify({
+                'success': False,
+                'error': ('Meta-tronome testing requires '
+                          'META_TRONOME_ALLOWED_HOSTS when auth is disabled.'),
+            }), 403
         try:
             data = _json_object()
             if data is None:

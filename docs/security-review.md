@@ -70,7 +70,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** Removed `api_token` from both page templates and the userscript's token handling; added `static/js/auth.js` which posts the token once to `/api/login` and uses the session cookie for same-origin `/api/` calls. `extend/auth.py` provides the session helpers; `extend/auth_manager.py` no longer returns provider `access_token` in login responses. `/userscript` now requires the API token or a logged-in session. Legacy `blissful_auth` entries containing `access_token` are discarded rather than reused.
 
-**Verification.** `tests/test_security_review.py` covers pages not containing the token, `/api/login` success/failure, session cookie attributes, logout and subsequent 401, and login responses not echoing provider tokens. Full suite: **274 passed, 3 skipped** after the final test additions (the skips are Windows-only permission/symlink tests). If you have an old userscript, revoke the token, set a new one, and reinstall the userscript from the Blissful UI.
+**Verification.** `tests/test_security_review.py` covers pages not containing the token, `/api/login` success/failure, session cookie attributes, logout and subsequent 401, and login responses not echoing provider tokens. Full suite: **288 passed, 3 skipped** after the final test additions (the skips are Windows-only permission/symlink tests). If you have an old userscript, revoke the token, set a new one, and reinstall the userscript from the Blissful UI.
 
 **Note.** The userscript still embeds the token because it must call Blissful from the Lidarr origin. That is deliberate; protect the token as you would any script that runs with Blissful API access. `/userscript` is no longer a public, tokenless download URL.
 
@@ -112,7 +112,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** `MIN_AUTH_TOKEN_LENGTH = 32`; `Blissful.py` refuses to start if the configured token is too short; `token_is_valid()` rejects short tokens per request. Config saves reject a downgrade to a short/empty token when one exists, keep the existing value when the UI sends a keep-existing marker, and write to a `0600` temp file with `fsync` and `os.replace` (cleanup on failure). Config writes strip env-sourced keys. `ConfigManager.save_config` returns false/blocks on invalid state. The tools UI now says 32+ and cannot clear an enabled token. The startup guard prevents a short token from being "fixed" by a runtime fallback.
 
-**Verification.** `tests/test_security_review.py` covers short-token rejection at request time, config save rejection of short/cleared tokens, session invalidation after token rotation, and config file permissions (`0600` on POSIX; the test is skipped on Windows). Full suite: **274 passed, 3 skipped** after the final test additions. On Windows the permission and symlink assertions are skipped because `chmod`/symlink creation need platform support; treat Windows config permissions as a platform limitation and use a protected profile/ACL if required.
+**Verification.** `tests/test_security_review.py` covers short-token rejection at request time, config save rejection of short/cleared tokens, session invalidation after token rotation, and config file permissions (`0600` on POSIX; the test is skipped on Windows). Full suite: **288 passed, 3 skipped** after the final test additions. On Windows the permission and symlink assertions are skipped because `chmod`/symlink creation need platform support; treat Windows config permissions as a platform limitation and use a protected profile/ACL if required.
 
 **Migration.** If your config has a short token, the app will refuse to start. Set a new 32+ character token (or disable auth if you truly accept that) in `config.json`/environment before restarting. Existing session cookies are invalidated by the new secret/token rotation; log in again.
 
@@ -124,7 +124,12 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** The test endpoint disables redirects (`allow_redirects=False`); config validation still requires the expected health response and key/reachability rules, and uses explicit endpoint validation. The auto mode probes configured endpoints and falls back with a warning. It remains token/session-gated.
 
-**Verification.** Existing meta-tronome validation tests plus the test-endpoint no-redirect behavior (inspect the test helper; the current suite passes). **Residual:** no destination allowlist is configured for meta-tronome. If Blissful is exposed and auth is off, the test endpoint can still probe internal hosts that resolve/are reachable from the container. Add an allowlist (or keep auth on) before that exposure. The endpoint is not a public unauthenticated path when auth is enabled.
+**Verification.** Existing meta-tronome validation tests plus the test-endpoint no-redirect behavior (inspect the test helper; the current suite passes). **Residual:** with auth disabled, `/api/test-meta-tronome` is gated unless
+`META_TRONOME_ALLOWED_HOSTS` is set; config validation still probes the
+configured URL and rejects private destinations by default. Keep auth enabled
+or explicitly allowlist only the intended proxy, and network-restrict the
+container before exposing Blissful beyond the LAN/VPN. The endpoint is not a
+public unauthenticated path when auth is enabled.
 
 ### S-7 — Error/path disclosure (Medium, fixed)
 
@@ -184,7 +189,7 @@ Assumed deployment: Blissful behind a reverse proxy or directly on a LAN/VPN, wi
 
 **Fix.** Flat filenames only, explicit `..`/separator/NUL rejection, candidate resolution under `docs/` and a `docs/guides` that resolves to a real child of `docs/` (plus repo-root README), symlink containment, and generic error responses. The route still requires the API token/session like other `/api/` routes.
 
-**Verification.** `tests/test_security_review.py` covers README 200, missing 404 without path leak, token gating, and rejection of a `docs/guides` symlink escape (POSIX-only; skipped on Windows). Full suite: **274 passed, 3 skipped** (two POSIX-only, one Windows-only).
+**Verification.** `tests/test_security_review.py` covers README 200, missing 404 without path leak, token gating, and rejection of a `docs/guides` symlink escape (POSIX-only; skipped on Windows). Full suite: **288 passed, 3 skipped** (two POSIX-only, one Windows-only).
 
 ## Follow-up hardening status (2026-12-10)
 
@@ -208,14 +213,15 @@ are not permanently account-locked.
 
 ### S-15 — Meta-tronome URL allowlist absent (Medium, fixed partially — follow-up)
 
-`extend/meta_tronome.py` now rejects cloud-metadata hostnames (`metadata.google.internal`, `metadata.azure.com`, `metadata.goog`, `instance-data.ec2.internal`) and link-local/unspecified/multicast IPs before any network fetch. It also supports `META_TRONOME_ALLOWED_HOSTS` (comma-separated host/IP allowlist); when set, only those hosts are probed. `resolve()` filters blocked endpoints instead of probing them, and redirects remain disabled. Tests cover metadata/link-local blocking without network, allowlist enforcement, and endpoint filtering.
+`extend/meta_tronome.py` now rejects cloud-metadata hostnames (`metadata.google.internal`, `metadata.azure.com`, `metadata.goog`, `instance-data.ec2.internal`) and loopback/private/CGNAT/link-local/reserved/multicast IPs before any network fetch, unless the destination is explicitly listed in `META_TRONOME_ALLOWED_HOSTS` (comma-separated host/IP allowlist for internal/private proxies). Public destinations remain allowed; unlisted private destinations are blocked. `resolve()` filters blocked endpoints instead of probing them, redirects remain disabled, and `pinned_request` resolves once and connects to the selected address. Tests cover metadata/private/link-local blocking without network, allowlist overrides for private destinations, and endpoint filtering.
 
 **Residual:** `pinned_request` resolves once and connects to the selected
 address with the original hostname preserved for TLS SNI/certificate checks,
-so a late DNS rebinding cannot change the destination. An empty allowlist still
-permits other internal hosts; keep auth enabled and network-restrict the proxy
-for high-value deployments. HTTPS pinning uses a custom connection that dials
-the IP while presenting the hostname for SNI/certificate verification.
+so a late DNS rebinding cannot change the destination. An allowlist entry can
+permit a private destination, but cloud metadata is always blocked; keep auth
+enabled and network-restrict the proxy for high-value deployments. HTTPS
+pinning uses a custom connection that dials the IP while presenting the
+hostname for SNI/certificate verification.
 
 ### S-16 — Plaintext `youtube_cookies` in config (Low, fixed — follow-up)
 
@@ -254,7 +260,7 @@ Commands run on the working tree (Windows, `py -3.11`):
 py -3.11 -m pytest -q
 ```
 
-Final result: **274 passed, 3 skipped on Windows** (the skips are the two POSIX-only permission/symlink tests and the Windows-only secret-mode chmod assertion; the new Windows ACL test passes on Windows). Linux CI should report **274 passed, 1 skipped** (the Windows ACL test). Regression coverage now includes `tests/test_security_review.py`, `tests/test_login_throttle.py`, `tests/test_login_throttle_redis.py`, `tests/test_meta_tronome_pinning.py`, `tests/test_request_provider_identity.py`, `tests/test_session_secret.py`, `tests/test_cookie_crypto.py`, and `tests/test_windows_acl.py`.
+Final result: **288 passed, 3 skipped on Windows** (the skips are the two POSIX-only permission/symlink tests and the Windows-only secret-mode chmod assertion; the new Windows ACL test passes on Windows). Linux CI should report **288 passed, 1 skipped** (the Windows ACL test). Regression coverage now includes `tests/test_security_review.py`, `tests/test_login_throttle.py`, `tests/test_login_throttle_redis.py`, `tests/test_meta_tronome_pinning.py`, `tests/test_meta_tronome_ssrf.py`, `tests/test_request_provider_identity.py`, `tests/test_session_secret.py`, `tests/test_cookie_crypto.py`, and `tests/test_windows_acl.py`.
 
 Manual checks performed:
 
@@ -266,7 +272,7 @@ Manual checks performed:
 - `/api/docs` rejects separators/dot segments and returns generic errors.
 - Login is throttled after 10 failures with `Retry-After`; the throttle is shared across app instances and ignores spoofed `X-Forwarded-For` unless `BLISSFUL_TRUST_PROXY` is enabled. Multi-host use selects `BLISSFUL_LOGIN_THROTTLE_BACKEND=redis` (startup pings Redis; missing URL/unknown backend fail closed). Tests cover SQLite and a fake Redis lock/reset; a real Redis 7 container smoke-tested lock/reset, plus fail-closed missing Redis URL.
 - `/api/request/add` returns 403 without a provider-verified session and ignores a client-supplied username when one exists.
-- Meta-tronome probes/requests block cloud-metadata/link-local destinations before network access, honor `META_TRONOME_ALLOWED_HOSTS`, and resolve once before connecting so a later rebinding cannot change the destination (first-valid-address and any-link-local rejection tests).
+- Meta-tronome probes/requests block cloud-metadata and loopback/private/CGNAT/link-local/reserved/multicast destinations before network access unless explicitly allowlisted, honor `META_TRONOME_ALLOWED_HOSTS` for internal proxies, and resolve once before connecting so a later rebinding cannot change the destination (first-valid-address and any-link-local rejection tests).
 - `youtube_cookies` is encrypted in `config.json` and decrypted in memory; legacy plaintext is migrated on load. `rotate_cookie_key`/the rotation script re-encrypts and atomically replaces key/config with restore-on-failure; rotation is refused when `BLISSFUL_COOKIE_KEY` is set.
 - Windows config, `.secret_key`, and `.cookies.key` ACLs have no `Users`/`Everyone`/`AUTHENTICATED_USERS` entry in the new ACL test (Windows-only).
 - `pip-audit -r requirements.txt` reports no known vulnerabilities after dependency upgrades; `cryptography` is pinned to 50.0.2 and `setuptools` to 84.2.1. The Dockerfile/compose images are pinned by digest and the Docker build succeeds with those pins. A local Trivy 0.69.3 scan of the rebuilt image reports no CRITICAL/HIGH findings; the branch CI run is green.
