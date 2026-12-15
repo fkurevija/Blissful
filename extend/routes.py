@@ -182,12 +182,21 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         except Exception as exc:
             logger.warning("Runtime health check failed: %s", exc)
         health['trackseerr_reachable'] = False
+        health['lidarr_reachable'] = False
         try:
             config = config_manager.get_config()
-            # Check Trackseerr if configured
-            if config.get('trackseerr_url') and config.get('feed_token'):
+            # Check Trackseerr if configured. The primary auth path is
+            # username/password (no feed token), so probe that path too by
+            # logging in to establish the session the status endpoint needs.
+            if config.get('trackseerr_url') and (
+                    config.get('feed_token')
+                    or (config.get('trackseerr_username') and config.get('trackseerr_password'))):
                 probe = create_trackseerr_client(config_manager=config_manager)
-                health['trackseerr_reachable'] = bool(probe.test_connection().get('success'))
+                if probe.feed_token:
+                    reachable = probe.test_connection().get('success')
+                else:
+                    reachable = probe.login().get('success')
+                health['trackseerr_reachable'] = bool(reachable)
             # Also check Lidarr if configured (for backwards compatibility)
             if config.get('lidarr_url') and config.get('lidarr_api_key'):
                 probe = create_lidarr_client(config_manager=config_manager)
@@ -821,9 +830,20 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             raw_password = data.get('trackseerr_password')
             password_supplied = bool(raw_password) and raw_password not in (
                 '***MASKED***', '***KEEP_EXISTING***', '***')
-            password = raw_password if password_supplied else saved.get('trackseerr_password', '')
             if not url:
                 return jsonify({'success': False, 'error': 'Trackseerr URL is required'}), 400
+            if password_supplied:
+                password = raw_password
+            elif url.rstrip('/') == saved.get('trackseerr_url', '').rstrip('/'):
+                # Same instance as the saved config: reuse the saved password.
+                password = saved.get('trackseerr_password', '')
+            else:
+                # The request targets a different Trackseerr instance than the
+                # saved config. Never send the saved password to an arbitrary
+                # URL; the caller must supply a password for this instance.
+                return jsonify({'success': False,
+                                'error': ('Password is required when testing a Trackseerr '
+                                          'URL different from the saved configuration.')}), 400
             if not username or not password:
                 return jsonify({'success': False,
                                 'error': 'Trackseerr username and password are required'}), 400

@@ -171,11 +171,11 @@ class TrackseerrClient:
         return self._get("/api/search", params={"q": q})
 
     # Library endpoints
-    def get_artist(self, artist_id: int) -> Dict:
+    def get_artist(self, artist_id: Union[int, str]) -> Dict:
         """Get artist by ID"""
         return self._get(f"/api/library/artist/{artist_id}")
 
-    def get_album(self, album_id: int) -> Dict:
+    def get_album(self, album_id: Union[int, str]) -> Dict:
         """Get album by ID"""
         return self._get(f"/api/library/album/{album_id}")
 
@@ -196,7 +196,7 @@ class TrackseerrClient:
         return self._get(f"/api/library/track/foreign/{foreign_track_id}")
 
     # Request endpoints
-    def create_request(self, request_type: str, ids: List[int], user_id: Union[int, str]) -> Dict:
+    def create_request(self, request_type: str, ids: List[Union[int, str]], user_id: Union[int, str]) -> Dict:
         """
         Create a new request
 
@@ -277,7 +277,7 @@ class TrackseerrClient:
         """Get all tracks in library"""
         return self._get("/api/library/tracks")
 
-    def get_album_tracks(self, album_id: int) -> List[Dict]:
+    def get_album_tracks(self, album_id: Union[int, str]) -> List[Dict]:
         """Get tracks for an album"""
         return self._get(f"/api/library/album/{album_id}/tracks")
 

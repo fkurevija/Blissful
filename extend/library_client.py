@@ -16,6 +16,19 @@ from extend.trackseerr_client import TrackseerrClient
 logger = logging.getLogger(__name__)
 
 
+def _coerce_trackseerr_id(value: Any) -> Union[int, str]:
+    """Coerce a Trackseerr id to int when numeric, else pass it through.
+
+    Trackseerr permits alphanumeric ids (config validation allows string
+    user/artist ids), so ``int()`` would raise ValueError on those. Numeric
+    ids still become ints; non-numeric ids pass through unchanged.
+    """
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return value
+
+
 def as_library_client(client: Any,
                       trackseerr_user_id: Optional[Union[int, str]] = None) -> Any:
     """Return a :class:`LibraryClient` for *client*.
@@ -97,12 +110,12 @@ class LibraryClient:
                 "error": "Trackseerr could not resolve the artist ID.",
             }
 
-        return trackseerr.create_request("discography", [int(artist_id)], self.trackseerr_user_id)
+        return trackseerr.create_request("discography", [_coerce_trackseerr_id(artist_id)], self.trackseerr_user_id)
 
     # ------------------------------------------------------------------ library reads
     def get_album(self, album_id: int) -> Optional[Dict[str, Any]]:
         if self.backend == "trackseerr":
-            return self._trackseerr().get_album(int(album_id))
+            return self._trackseerr().get_album(_coerce_trackseerr_id(album_id))
         return self._lidarr().get_album(int(album_id))
 
     def get_album_by_foreign_id(self, foreign_album_id: str) -> Optional[Dict[str, Any]]:
@@ -112,12 +125,12 @@ class LibraryClient:
 
     def get_album_tracks(self, album_id: int) -> List[Dict[str, Any]]:
         if self.backend == "trackseerr":
-            return self._trackseerr().get_album_tracks(int(album_id)) or []
+            return self._trackseerr().get_album_tracks(_coerce_trackseerr_id(album_id)) or []
         return self._lidarr().get_album_tracks(int(album_id)) or []
 
     def get_artist(self, artist_id: int) -> Optional[Dict[str, Any]]:
         if self.backend == "trackseerr":
-            return self._trackseerr().get_artist(int(artist_id))
+            return self._trackseerr().get_artist(_coerce_trackseerr_id(artist_id))
         return self._lidarr().get_artist(int(artist_id))
 
     def get_artist_by_foreign_id(self, foreign_artist_id: str) -> Optional[Dict[str, Any]]:
