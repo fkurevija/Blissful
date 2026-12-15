@@ -9,17 +9,62 @@ import shutil
 import time
 from pathlib import Path
 
+from extend.library_compat import (
+    LibraryOperationError,
+    call_library,
+    resolve_library_client,
+)
+
 logger = logging.getLogger(__name__)
 
 
 class AlbumManager:
     """Manages album-related operations"""
     
-    def __init__(self, config_manager, lidarr_client_class, download_manager, audio_converter):
+    def __init__(self, config_manager, library_client=None, download_manager=None,
+                     audio_converter=None, lidarr_client_class=None):
+        """Initialise the album manager.
+
+        ``library_client`` is the injected request client (a
+        ``LibraryClient``, a raw Lidarr/Trackseer client, or a legacy class).
+        It is never constructed from ``lidarr_url``/``lidarr_api_key`` here;
+        the caller owns client lifetime/configuration.
+        """
+        if library_client is None:
+            library_client = lidarr_client_class
         self.config_manager = config_manager
-        self.LidarrClient = lidarr_client_class
+        self.library_client = resolve_library_client(library_client,
+                                                     config_manager)
+        # Backwards-compatible alias: the resolved client, not a class to
+        # instantiate per request.
+        self.LidarrClient = self.library_client
         self.download_manager = download_manager
         self.audio_converter = audio_converter
+
+    def _library_is_lidarr(self):
+        """True for Lidarr (and legacy duck-typed clients with no backend)."""
+        return getattr(self.library_client, 'backend', None) in (None, 'lidarr')
+
+    @staticmethod
+    def _trackseer_duration_ms(value):
+        """Normalise a Trackseer duration (seconds or milliseconds) to ms.
+
+        Trackseer's library API reports seconds while Lidarr reports
+        milliseconds.  Values below 10000 are unambiguous in practice (10000s
+        is ~2.8 hours), so they are treated as seconds; larger values are
+        already milliseconds.
+        """
+        if value is None or value == '':
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if number <= 0:
+            return None
+        if number < 10000:
+            return int(number * 1000)
+        return int(number)
 
     @staticmethod
     def _is_enabled(config, key, default=True):
@@ -45,91 +90,115 @@ class AlbumManager:
                 return value
         return None
 
+    def _album_info_result(self, album_data, album_id):
+        """Normalise a library album payload into the album-info response.
+
+        Lidarr and Trackseer share the basic field names.  The artist path is
+        the one field Trackseer may not expose; a missing path there is a
+        clear failure rather than an empty/silent target path.
+        """
+        artist = album_data.get('artist')
+        if not isinstance(artist, dict):
+            artist = {}
+
+        artist_name = (
+            artist.get('artistName')
+            or artist.get('name')
+            or artist.get('artist_name')
+            or album_data.get('artistName')
+            or 'Unknown Artist'
+        )
+        artist_path = (
+            artist.get('path')
+            or artist.get('folderPath')
+            or album_data.get('artistPath')
+            or ''
+        )
+        backend = getattr(self.library_client, 'backend', None)
+        if not artist_path and backend == 'trackseer':
+            return {
+                'success': False,
+                'error': ('Trackseer album data has no artist path; '
+                          'cannot determine the target folder'),
+            }
+
+        stats = album_data.get('statistics')
+        if not isinstance(stats, dict):
+            stats = {}
+        track_count = stats.get('trackCount')
+        if track_count is None:
+            track_count = album_data.get('trackCount')
+        if track_count is None:
+            track_count = 0
+            if backend == 'trackseer':
+                logger.warning(
+                    "Trackseer album %s has no trackCount/statistics", album_id
+                )
+
+        return {
+            'success': True,
+            'title': album_data.get('title', 'Unknown Album'),
+            'artist': artist_name,
+            'foreignAlbumId': album_data.get('foreignAlbumId'),
+            'lidarrAlbumId': album_data.get('id'),
+            'path': artist_path,
+            'releaseDate': (album_data.get('releaseDate')
+                            or album_data.get('release_date')),
+            'trackCount': track_count,
+        }
+
     def get_album_info(self, album_id):
         """
-        Fetch album information from Lidarr API
-        
+        Fetch album information from the configured library backend
+
         Args:
-            album_id: The foreign album ID (GUID) from Lidarr URL
-            
+            album_id: The foreign album ID (GUID) from Lidarr/Trackseer URL
+
         Returns:
             dict: Album information including title, artist, path
         """
         try:
-            # Get Lidarr configuration
-            config = self.config_manager.get_config()
-            lidarr_url = config.get('lidarr_url')
-            lidarr_api_key = config.get('lidarr_api_key')
-            
-            if not lidarr_url or not lidarr_api_key:
-                return {
-                    'success': False,
-                    'error': 'Lidarr not configured'
-                }
-            
-            # Create Lidarr client
-            lidarr_client = self.LidarrClient(url=lidarr_url, api_key=lidarr_api_key)
-            
-            # Fetch album data
-            album_data = lidarr_client.get_album_by_foreign_id(album_id)
-            
+            album_data = call_library(
+                self.library_client, 'get_album_by_foreign_id', album_id
+            )
+
             if not album_data:
                 return {
                     'success': False,
                     'error': f'Album not found: {album_id}'
                 }
-            
-            # Extract relevant information
-            result = {
-                'success': True,
-                'title': album_data.get('title', 'Unknown Album'),
-                'artist': album_data.get('artist', {}).get('artistName', 'Unknown Artist'),
-                'foreignAlbumId': album_data.get('foreignAlbumId'),
-                'lidarrAlbumId': album_data.get('id'),
-                'path': album_data.get('artist', {}).get('path', ''),
-                'releaseDate': album_data.get('releaseDate'),
-                'trackCount': album_data.get('statistics', {}).get('trackCount', 0)
-            }
-            
+
+            result = self._album_info_result(album_data, album_id)
+            if not result.get('success'):
+                return result
+
             logger.info(f"Fetched album info: {result['artist']} - {result['title']} (Path: {result['path']})")
-            
+
             return result
-            
+
+        except LibraryOperationError as exc:
+            logger.error("Library backend does not support album lookup: %s", exc)
+            return {'success': False, 'error': str(exc)}
+
         except Exception as e:
             logger.error(f"Error fetching album info for {album_id}: {e}", exc_info=True)
-            return {
-                'success': False,
-                'error': str(e)
-            }
-    
+            return {'success': False, 'error': str(e)}
+
+
     def get_album_tracks(self, album_id):
         """
-        Fetch album tracks with their file status from Lidarr
+        Fetch album tracks with their file status from the library backend
         
         Args:
-            album_id: The Lidarr album ID (numeric)
+            album_id: The library album ID (numeric) or foreign album ID
             
         Returns:
             dict: Track list with file status
         """
         try:
-            # Get Lidarr configuration
-            config = self.config_manager.get_config()
-            lidarr_url = config.get('lidarr_url')
-            lidarr_api_key = config.get('lidarr_api_key')
-            
-            if not lidarr_url or not lidarr_api_key:
-                return {
-                    'success': False,
-                    'error': 'Lidarr not configured'
-                }
-            
-            # Create Lidarr client
-            lidarr_client = self.LidarrClient(url=lidarr_url, api_key=lidarr_api_key)
-            
-            # Fetch tracks. album_id may be the numeric Lidarr id or a
-            # MusicBrainz UUID (Lidarr album pages carry the MBID); the endpoint
-            # only accepts an integer, so resolve a non-numeric id first.
+            # Fetch tracks. album_id may be the numeric library id or a
+            # MusicBrainz UUID (album pages carry the MBID); the endpoint only
+            # accepts an integer, so resolve a non-numeric id first.
             try:
                 album_id_int = int(album_id)
             except (TypeError, ValueError):
@@ -140,9 +209,10 @@ class AlbumManager:
                 if not album_id_int:
                     return {
                         'success': False,
-                        'error': f'Album {album_id} has no numeric Lidarr id',
+                        'error': f'Album {album_id} has no numeric album id',
                     }
-            tracks = lidarr_client.get_album_tracks(album_id_int)
+            tracks = call_library(self.library_client, 'get_album_tracks',
+                                  album_id_int)
             
             # BLISS-9: an empty list is a valid (successful) result, e.g. an
             # album whose tracks are all unmonitored. Only a non-list response
@@ -262,21 +332,23 @@ class AlbumManager:
                 'failed': 0,
                 'rounds': rounds_done,
                 'tracks': [],
+                'warnings': [],
             }
             config = self.config_manager.get_config()
 
-            # Fetch album-level release date and per-track durations from Lidarr.
-            # The userscript does not send an expected duration, so resolve one
-            # from Lidarr by track number when the caller omits it — otherwise
-            # the length check is skipped and a full-album result can pass as a
-            # single track.
+            # Fetch album-level release date and per-track durations from the
+            # configured library backend (Lidarr or Trackseer). The userscript
+            # does not send an expected duration, so resolve one by track number
+            # when the caller omits it — otherwise the length check is skipped
+            # and a full-album result can pass as a single track.
             album_release_date = None
             duration_by_track = {}    # str(trackNumber) -> seconds
             duration_by_medium = {}   # (str(mediumNumber), str(trackNumber)) -> seconds
+            backend = getattr(self.library_client, 'backend', None)
             if album_id:
                 try:
-                    # album_id may be a MusicBrainz UUID (Lidarr album pages
-                    # carry the MBID); resolve to the numeric Lidarr id first.
+                    # album_id may be a MusicBrainz UUID; resolve to the numeric
+                    # library album id first.
                     try:
                         album_id_int = int(album_id)
                     except (TypeError, ValueError):
@@ -285,28 +357,97 @@ class AlbumManager:
                             album_info.get('lidarrAlbumId')
                             if album_info and album_info.get('success') else None
                         )
+                        if not album_id_int and backend == 'trackseer':
+                            return {
+                                'success': False,
+                                'error': (f'Trackseer could not resolve album '
+                                          f'{album_id} to an album id'),
+                                'total_tracks': len(tracks),
+                                'completed_tracks': 0,
+                                'tracks': [],
+                            }
                     if not album_id_int:
+                        if backend == 'trackseer':
+                            return {
+                                'success': False,
+                                'error': (f'Album {album_id} has no numeric '
+                                          f'Trackseer album id'),
+                                'total_tracks': len(tracks),
+                                'completed_tracks': 0,
+                                'tracks': [],
+                            }
                         raise ValueError(f"Album {album_id} has no numeric Lidarr id")
-                    lidarr_client = self.LidarrClient(
-                        url=config.get('lidarr_url', ''),
-                        api_key=config.get('lidarr_api_key', '')
-                    )
-                    album_data = lidarr_client.get_album(album_id_int)
+
+                    album_data = call_library(
+                        self.library_client, 'get_album', album_id_int) or {}
                     if album_data:
-                        album_release_date = album_data.get('releaseDate')
-                    for _lt in (lidarr_client.get_album_tracks(album_id_int) or []):
-                        try:
-                            _dur = float(_lt.get('duration') or 0) / 1000.0
-                        except (TypeError, ValueError):
-                            _dur = 0.0
+                        album_release_date = (
+                            album_data.get('releaseDate')
+                            or album_data.get('release_date')
+                        )
+                    library_tracks = (call_library(
+                        self.library_client, 'get_album_tracks',
+                        album_id_int) or [])
+                    for _lt in library_tracks:
+                        if backend == 'trackseer':
+                            _dur_ms = self._trackseer_duration_ms(
+                                _lt.get('duration'))
+                        else:
+                            try:
+                                _dur_ms = float(_lt.get('duration') or 0)
+                            except (TypeError, ValueError):
+                                _dur_ms = 0.0
+                        _dur = _dur_ms / 1000.0
                         if _dur <= 0:
                             continue
                         _number = str(_lt.get('trackNumber'))
-                        _medium = str(_lt.get('mediumNumber') or _lt.get('discNumber') or 1)
+                        _medium = str(_lt.get('mediumNumber')
+                                      or _lt.get('discNumber') or 1)
                         duration_by_medium[(_medium, _number)] = _dur
                         duration_by_track.setdefault(_number, _dur)
-                except Exception:
-                    logger.debug("Could not fetch album release date from Lidarr", exc_info=True)
+                except Exception as exc:
+                    logger.debug(
+                        "Could not fetch album metadata from library backend",
+                        exc_info=True)
+                    if backend == 'trackseer':
+                        return {
+                            'success': False,
+                            'error': (f'Trackseer could not provide album '
+                                      f'metadata for album {album_id}: {exc}'),
+                            'total_tracks': len(tracks),
+                            'completed_tracks': 0,
+                            'tracks': [],
+                        }
+
+            # Trackseer has no Lidarr statistics/album-metadata fallback: if a
+            # track has no usable duration and the library did not supply one,
+            # refuse instead of downloading blind.
+            if backend == 'trackseer' and album_id:
+                unresolved = []
+                for _track in tracks:
+                    if self._duration_seconds(_track.get('duration')) is not None:
+                        continue
+                    _tn = str(_track.get('trackNumber')
+                              or _track.get('track_number'))
+                    _mn = str(_track.get('mediumNumber')
+                              or _track.get('discNumber') or 1)
+                    if (duration_by_track.get(_tn)
+                            or duration_by_medium.get((_mn, _tn))):
+                        continue
+                    unresolved.append(_track)
+                if unresolved:
+                    titles = ', '.join(
+                        str(t.get('title') or '?') for t in unresolved[:5])
+                    return {
+                        'success': False,
+                        'error': ('Trackseer did not provide expected durations '
+                                  f'for {len(unresolved)} track(s) ({titles}); '
+                                  'refusing to download without length validation'),
+                        'total_tracks': len(tracks),
+                        'completed_tracks': 0,
+                        'tracks': [],
+                    }
+
 
             pending = list(tracks)
             completed = []
@@ -459,11 +600,12 @@ class AlbumManager:
                                     next_pending.append(track)
                                     continue
                                 track_result['file_path'] = final_path
+                                track_result['success'] = True
                             else:
                                 # No explicit target path — move completed download to
-                                # Lidarr's watched download directory (/downloads) so
-                                # Lidarr can import it into the library. Files left in
-                                # /app/downloads/temp are invisible to Lidarr.
+                                # the watched download directory so the library can
+                                # import it. Files left in downloads/temp are
+                                # invisible to the library.
                                 config = self.config_manager.get_config()
                                 artist_name = track.get('artist', artist)
                                 safe_artist = self.download_manager._sanitize_filename(artist_name)
@@ -483,31 +625,45 @@ class AlbumManager:
                                     path_mapping=None,
                                 )
                                 track_result['file_path'] = final_path
+                                track_result['success'] = True
                                 logger.info(
-                                    "Moved completed download to Lidarr watch directory: %s", final_path
+                                    "Moved completed download to watch directory: %s", final_path
                                 )
-                                # WORKAROUND for Lidarr's broken ManualImport: copy the
-                                # completed download to the Music library path so
-                                # rescan_album can detect it (ManualImport is broken in
-                                # Lidarr v3.1.6.5079, so rescan is the reliable import
-                                # path).
-                                # ROADMAP: remove this /media/Music copy (and the matching
-                                # job_manager.heal_import import) and go back to triggering
-                                # ManualImport once Lidarr fixes the ManualImport bug.
-                                library_path = f"/media/Music/{safe_artist}/{safe_album_name}/{download_filename}"
-                                library_target = Path(library_path)
-                                library_target.parent.mkdir(parents=True, exist_ok=True)
-                                try:
-                                    shutil.copy2(str(final_path), str(library_target))
-                                    logger.info(
-                                        "Copied completed download to Music library: %s", library_path
+                                if self._library_is_lidarr():
+                                    # WORKAROUND for Lidarr's broken ManualImport: copy the
+                                    # completed download to the Music library path so
+                                    # rescan_album can detect it (ManualImport is broken in
+                                    # Lidarr v3.1.6.5079, so rescan is the reliable import
+                                    # path).
+                                    # ROADMAP: remove this /media/Music copy (and the matching
+                                    # job_manager.heal_import import) and go back to triggering
+                                    # ManualImport once Lidarr fixes the ManualImport bug.
+                                    library_path = f"/media/Music/{safe_artist}/{safe_album_name}/{download_filename}"
+                                    library_target = Path(library_path)
+                                    library_target.parent.mkdir(parents=True, exist_ok=True)
+                                    try:
+                                        shutil.copy2(str(final_path), str(library_target))
+                                        logger.info(
+                                            "Copied completed download to Music library: %s", library_path
+                                        )
+                                    except (FileNotFoundError, OSError) as e:
+                                        logger.warning(
+                                            "Could not copy completed download to Music library %s: %s",
+                                            library_path, e
+                                        )
+                                else:
+                                    # Trackseer has no Lidarr watch folder or
+                                    # ManualImport path. Leave the file in the
+                                    # download area and report it instead of
+                                    # copying it to a Lidarr-only path.
+                                    warning = (
+                                        "Trackseer mode: no target path was supplied; "
+                                        f"file left in {download_path} for manual import"
                                     )
-                                except (FileNotFoundError, OSError) as e:
-                                    logger.warning(
-                                        "Could not copy completed download to Music library %s: %s",
-                                        library_path, e
-                                    )
-                            track_result['success'] = True
+                                    track_result['warning'] = warning
+                                    results.setdefault('warnings', []).append(warning)
+                                    logger.warning(warning)
+
                             results['successful'] += 1
                             results['completed_tracks'] += 1
                             completed.append(track_result)

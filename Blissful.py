@@ -14,7 +14,8 @@ from urllib.parse import urlparse
 
 # Import configuration and managers from extend folder
 from extend.config_manager import ConfigManager
-from extend.lidarr_client import LidarrClient
+from extend.trackseer_client import create_request_client, create_lidarr_client
+from extend.library_client import LibraryClient
 from extend.download_manager import DownloadManager
 from extend.audio_converter import AudioConverter
 from extend.source_manager import SourceManager
@@ -28,6 +29,8 @@ from extend.sources_api import SourcesAPI
 from extend.system_utils import SystemUtils
 from extend.spotify_client import SpotifyClient
 from extend.discogs_client import DiscogsClient
+from extend.spotify_client import SpotifyClient
+from extend.discogs_client import DiscogsClient
 from extend.acoustid_client import AcoustIDClient
 from extend.musicbrainz_client import MusicBrainzClient
 from extend.auth import install_auth, is_enabled, get_token, MIN_AUTH_TOKEN_LENGTH
@@ -36,6 +39,7 @@ from extend.wanted_search import WantedSearchService
 from extend.failed_imports import FailedImportsRetry
 from extend.failed_track_cache import FailedTrackCache
 from extend.routes import register_routes
+from extend import meta_tronome
 
 def parse_args(argv=None):
     """CLI flags; the web server is the default when none are given."""
@@ -134,23 +138,42 @@ logger.info("✅ Core managers initialized")
 logger.info("🔧 Initializing modular managers...")
 
 auth_manager = AuthManager(config_manager)
-request_manager = RequestManager(config_manager, LidarrClient)
-album_manager = AlbumManager(config_manager, LidarrClient, download_manager, audio_converter)
-track_manager = TrackManager(config_manager, LidarrClient, download_manager, audio_converter)
+
+# One facade for the whole app: Lidarr or Trackseer according to the
+# persisted library_manager setting (config first, env fallback). Managers
+# receive the instance and never construct a client per request.
+library_client = LibraryClient(
+    create_request_client(config_manager),
+    config_manager.resolve_trackseer_user_id(),
+)
+request_manager = RequestManager(config_manager, library_client)
+album_manager = AlbumManager(config_manager, library_client, download_manager, audio_converter)
+track_manager = TrackManager(config_manager, library_client, download_manager, audio_converter)
 sources_api = SourcesAPI(source_manager)
 system_utils = SystemUtils(config_manager)
 job_manager = JobManager(config_manager, album_manager,
                          storage_path='/app/downloads/jobs.json')
 failed_track_cache = FailedTrackCache(storage_path='config/failed_tracks.json')
-failed_imports = FailedImportsRetry(config_manager, LidarrClient,
+# Failed-import retry and wanted search act on Lidarr's queue, so they keep a
+# Lidarr client even when the request/library backend is Trackseer.
+queue_client = create_lidarr_client(config_manager=config_manager)
+failed_imports = FailedImportsRetry(config_manager, queue_client,
                                     download_manager, album_manager, job_manager)
-wanted_search = WantedSearchService(config_manager, LidarrClient,
+wanted_search = WantedSearchService(config_manager, queue_client,
                                     gapfill=failed_imports,
                                     job_manager=job_manager,
                                     failed_track_cache=failed_track_cache)
 job_manager.wanted_search = wanted_search
 
 logger.info("✅ All modular managers initialized")
+
+# Register the persisted meta-tronome URL/allowlist so a runtime
+# configuration works without env-only allowlists.
+_cfg = config_manager.get_config()
+meta_tronome.configure_allowed_hosts(
+    _cfg.get('meta_tronome_allowed_hosts'),
+    [_cfg.get('meta_tronome_url') or ''] +
+    [u.strip().rstrip('/') for u in str(_cfg.get('meta_tronome_urls') or '').split(',') if u.strip()])
 
 # Restrict CORS: same-origin plus explicitly configured origins (e.g. Lidarr
 # for the userscript). Never fall back to a wildcard.
@@ -214,7 +237,7 @@ logger.info("🛣️  Registering API routes...")
 register_routes(
     app=app,
     config_manager=config_manager,
-    lidarr_client=LidarrClient,
+    request_client=library_client,
     download_manager=download_manager,
     audio_converter=audio_converter,
     source_manager=source_manager,
@@ -243,7 +266,7 @@ if __name__ == '__main__':
         from extend.failed_imports import FailedImportsRetry
         job_manager.start_worker()
         recovery = FailedImportsRetry(
-            config_manager, LidarrClient, download_manager, album_manager,
+            config_manager, queue_client, download_manager, album_manager,
             job_manager, state_path=args.state_path,
             host_prefix=args.host_prefix or None
         )

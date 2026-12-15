@@ -52,11 +52,17 @@
                 <div class="form-group">
                     <label for="metaTronomeUrl">meta-tronome URL</label>
                     <div class="proxy-url-row">
-                        <input type="text" id="metaTronomeUrl" placeholder="http://127.0.0.1:8080">
+                        <input type="text" id="metaTronomeUrl" placeholder="http://127.0.0.1:8090">
                         <button type="button" class="btn btn-secondary" onclick="testMetaTronomeConnection()">Test</button>
                     </div>
                     <div id="metaTronomeResult" class="message"></div>
                     <small>Base URL of the meta-tronome proxy. When enabled, MusicBrainz, Discogs and AcoustID lookups are sent here instead of directly to the services. The URL must be a reachable meta-tronome instance — enabling it with a missing or invalid URL blocks saving.</small>
+                </div>
+                <div class="form-group">
+                    <label for="metaTronomeAllowedHosts">Allowed hosts</label>
+                    <input type="text" id="metaTronomeAllowedHosts"
+                           placeholder="meta-tronome-primary,172.28.0.10">
+                    <small>Additional hosts/IPs allowed for private meta-tronome destinations (comma-separated). Leave blank to use META_TRONOME_ALLOWED_HOSTS or the configured URL.</small>
                 </div>
                 <small class="metadata-proxy-hint">meta-tronome caches metadata lookups and rate-limits each service across all apps, so repeat queries don't re-hit MusicBrainz/Discogs/AcoustID. When enabled, Blissful sends those lookups through the proxy and skips its own local rate limiter.</small>
             </div>

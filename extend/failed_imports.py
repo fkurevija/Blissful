@@ -44,6 +44,11 @@ from extend.domain import (
     lower as _lower,
     record_text as _record_text,
 )
+from extend.library_compat import (
+    LibraryOperationError,
+    call_library,
+    resolve_library_client,
+)
 from extend.orchestration import poll_until
 from extend.state_guard import StateGuard
 
@@ -95,50 +100,46 @@ def _sanitize_token(value):
 class FailedImportsRetry:
     """Retry Lidarr's failed imports through Blissful's native pipeline."""
 
-    def __init__(self, config_manager, lidarr_client_class, download_manager,
-                 album_manager, job_manager,
+    def __init__(self, config_manager, library_client=None, download_manager=None,
+                 album_manager=None, job_manager=None,
                  state_path='/app/downloads/failed-imports-state.json',
-                 host_prefix=None):
+                 host_prefix=None, lidarr_client_class=None):
+        if library_client is None:
+            library_client = lidarr_client_class
         self.config_manager = config_manager
-        self.lidarr_client_class = lidarr_client_class
+        # The injected client is used as-is (wrapped in LibraryClient when it
+        # is a raw Lidarr/Trackseer client).  It is never constructed from
+        # lidarr_url/lidarr_api_key here.
+        self.library_client = resolve_library_client(library_client,
+                                                     config_manager)
+        self.lidarr_client_class = library_client  # deprecated alias
         self.download_manager = download_manager
         self.album_manager = album_manager
         self.job_manager = job_manager
         self.state_path = Path(state_path)
         self.host_prefix = host_prefix
-        self._client = None
+        self._client = self.library_client
+        self._client_error = None
         # A corrupt state file is quarantined before it is ever overwritten;
         # writes stay blocked until acknowledge_corrupt_state() is called.
         self._state_guard = StateGuard()
 
     # ------------------------------------------------------------------ client
     def _get_client(self):
-        """Instantiate the Lidarr client once from the app configuration."""
+        """Return the injected client, wrapped in a LibraryClient if needed.
+
+        No client is built from configuration here; a legacy class argument is
+        instantiated once by the resolver (real client classes only).
+        """
         if self._client is not None:
             return self._client
-        factory = self.lidarr_client_class
-        if isinstance(factory, type):
-            cfg = {}
-            try:
-                cfg = self.config_manager.get_config() or {}
-            except Exception:
-                cfg = {}
-            url = cfg.get('lidarr_url') or ''
-            key = cfg.get('lidarr_api_key') or ''
-            try:
-                self._client = factory(url=url, api_key=key)
-            except TypeError:
-                self._client = factory(url, key)
-        elif hasattr(factory, 'get_all_queue_records'):
-            self._client = factory
-        else:
-            cfg = {}
-            try:
-                cfg = self.config_manager.get_config() or {}
-            except Exception:
-                cfg = {}
-            self._client = factory(cfg.get('lidarr_url') or '',
-                                   cfg.get('lidarr_api_key') or '')
+        try:
+            self._client = resolve_library_client(self.lidarr_client_class,
+                                                  self.config_manager)
+        except Exception as exc:
+            self._client_error = str(exc)
+            logger.error("Library client unavailable: %s", exc)
+            return None
         return self._client
 
     def _config(self):
@@ -459,8 +460,12 @@ class FailedImportsRetry:
 
     def _poll_command(self, command_id):
         """Poll a Lidarr command through the shared orchestration loop."""
+        client = self._get_client()
+        if client is None:
+            return {'status': 'failed',
+                    'message': self._client_error or 'Lidarr client unavailable'}
         return poll_until(
-            lambda: self._get_client().get_command(command_id),
+            lambda: call_library(client, 'get_command', command_id),
             COMMAND_TERMINAL_STATUSES,
             _COMMAND_TIMEOUT_S,
             error_result=lambda exc: {'status': 'failed', 'message': str(exc)},
@@ -480,7 +485,21 @@ class FailedImportsRetry:
         """
         entry = self._album_report(aid)
         job_id = None
-        client = self._get_client()
+        try:
+            client = self._get_client()
+        except Exception as exc:
+            entry.update(status='failed', reason=str(exc))
+            return entry
+        if client is None:
+            entry.update(status='failed',
+                         reason=self._client_error or 'Lidarr client unavailable')
+            return entry
+        if getattr(client, 'backend', None) == 'trackseer':
+            entry.update(
+                status='failed',
+                reason=('Failed-import gap filling requires Lidarr '
+                        '(queue/ManualImport); Trackseer mode is not supported'))
+            return entry
 
         extra = {'album_id': aid}
 
@@ -533,14 +552,21 @@ class FailedImportsRetry:
             return entry
         if naming_config is None:
             try:
-                naming_config = client.get_naming_config() or {}
+                naming_config = call_library(client, 'get_naming_config') or {}
+            except LibraryOperationError as exc:
+                entry.update(status='failed', reason=str(exc))
+                return entry
             except Exception:
                 naming_config = {}
         if not extension:
             extension = self._config().get('output_format', 'mp3') or 'mp3'
 
         try:
-            album = client.get_album(aid)
+            try:
+                album = call_library(client, 'get_album', aid)
+            except LibraryOperationError as exc:
+                entry.update(status='failed', reason=str(exc))
+                return entry
             if not album:
                 entry.update(status='skipped', reason='album not found')
                 return entry
@@ -557,7 +583,10 @@ class FailedImportsRetry:
             year = album.get('releaseYear') or album.get('year')
 
             try:
-                tracks = client.get_album_tracks(aid) or []
+                tracks = call_library(client, 'get_album_tracks', aid) or []
+            except LibraryOperationError as exc:
+                entry.update(status='failed', reason=str(exc))
+                return entry
             except Exception:
                 tracks = []
             missing = [t for t in tracks
@@ -673,9 +702,12 @@ class FailedImportsRetry:
                 'disableReleaseSwitching': True,
             } for item in accepted]
             try:
-                response = client.post_command(
-                    'ManualImport', files=files, importMode=2,
-                    replaceExistingFiles=False)
+                response = call_library(
+                    client, 'post_command', 'ManualImport', files=files,
+                    importMode=2, replaceExistingFiles=False)
+            except LibraryOperationError as exc:
+                entry.update(status='failed', reason=str(exc))
+                return entry
             except Exception as exc:
                 entry.update(status='failed',
                              reason='ManualImport error: %s' % str(exc))
@@ -735,17 +767,31 @@ class FailedImportsRetry:
         client = None
         try:
             client = self._get_client()
-            queue = client.get_all_queue_records(page_size=200)
+            if client is None:
+                report['error'] = (self._client_error
+                                  or 'Lidarr client unavailable')
+                report['queue_total'] = 0
+                return report
+            try:
+                queue = call_library(client, 'get_all_queue_records',
+                                     page_size=200)
+            except LibraryOperationError as exc:
+                report['error'] = str(exc)
+                report['queue_total'] = 0
+                return report
             if isinstance(queue, dict):
                 queue = queue.get('records') or []
             if not isinstance(queue, list):
                 queue = []
-        except Exception:
-            queue = []
-        report['queue_total'] = len(queue)
-        if client is None:
-            report['error'] = 'Lidarr client unavailable'
+        except LibraryOperationError as exc:
+            report['error'] = str(exc)
+            report['queue_total'] = 0
             return report
+        except Exception as exc:
+            report['error'] = f'Failed to read Lidarr queue: {exc}'
+            report['queue_total'] = 0
+            return report
+        report['queue_total'] = len(queue)
 
         # Unsupported rejections are reported but never handed to Blissful.
         unsupported = []

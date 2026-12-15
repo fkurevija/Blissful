@@ -1,6 +1,6 @@
 ﻿/**
  * Path Mapping Management
- * Handles path mapping between Lidarr and microservice
+ * Handles path mapping between the library manager and microservice
  */
 
 let pathMappingCounter = 0;
@@ -14,7 +14,7 @@ function addPathMapping(lidarrPath = '', microPath = '') {
     mappingDiv.className = 'path-mapping-item';
     mappingDiv.id = `mapping-${id}`;
     mappingDiv.innerHTML = `
-        <input type="text" placeholder="Lidarr Path (e.g., /music)" value="${lidarrPath}" class="lidarr-path">
+        <input type="text" placeholder="Library Manager Path (e.g., /music)" value="${lidarrPath}" class="lidarr-path">
         <span>→</span>
         <input type="text" placeholder="Microservice Path (e.g., C:/Music)" value="${microPath}" class="micro-path">
         <button type="button" class="btn-remove" onclick="removePathMapping(${id})">✕</button>
@@ -45,48 +45,28 @@ function getPathMappings() {
     return mappings;
 }
 
-// Auto-populate path mappings from Lidarr
+// Auto-populate path mappings from the configured library manager
 async function autoPopulatePathMapping() {
-    const lidarrUrlField = document.getElementById('lidarrUrl');
-    const apiKeyField = document.getElementById('lidarrApiKey');
-    
-    let lidarrUrl = lidarrUrlField.value.trim();
-    let lidarrApiKey = apiKeyField.value.trim();
-    
-    // The server resolves a saved key from its own config; never fetch it.
-    if (!lidarrApiKey && apiKeyField.dataset.hasSavedKey === 'true') {
-        lidarrApiKey = '***KEEP_EXISTING***';
-    }
-    
-    if (!lidarrUrl || !lidarrApiKey) {
-        showNotification('Please configure Lidarr connection first', 'warning');
-        openTab({ currentTarget: document.querySelector('.tab-button') }, 'lidarr-tab');
-        return;
-    }
-    
-    showNotification('Detecting paths from Lidarr...', 'info');
-    
+    showNotification('Detecting paths from the library manager...', 'info');
+
     try {
-        const response = await fetch('/api/lidarr-paths', {
+        const response = await fetch('/api/library-paths', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                lidarr_url: lidarrUrl,
-                lidarr_api_key: lidarrApiKey
-            })
+            body: JSON.stringify({})
         });
-        
+
         const data = await response.json();
-        
+
         if (data.success) {
             const container = document.getElementById('pathMappings');
-            if (confirm(`Found ${data.paths.length} path(s) in Lidarr. Clear existing mappings and add these?`)) {
+            if (confirm(`Found ${data.paths.length} path(s) in the library manager. Clear existing mappings and add these?`)) {
                 container.innerHTML = '';
-                
+
                 data.paths.forEach(path => {
                     addPathMapping(path.lidarr_path, path.suggested_local_path || path.lidarr_path);
                 });
-                
+
                 showNotification(`Added ${data.paths.length} path mapping(s)`, 'success');
             }
         } else {
@@ -94,7 +74,7 @@ async function autoPopulatePathMapping() {
         }
     } catch (error) {
         console.error('Error auto-detecting paths:', error);
-        showNotification('Failed to detect paths from Lidarr', 'error');
+        showNotification('Failed to detect paths from the library manager', 'error');
     }
 }
 

@@ -53,9 +53,19 @@ const CONFIG_SCHED = CfgB.scheduler;
 const CONFIG_FIELDS = [
     { key: 'lidarr_url', id: 'lidarrUrl', type: 'text', default: '' },
     { key: 'lidarr_api_key', id: 'lidarrApiKey', type: 'secret', default: '', trim: true,
-      maskedPlaceholder: 'API Key configured (enter new key to change)',
-      plainPlaceholder: 'Your Lidarr API Key' },
-    { key: 'allowed_target_roots', id: 'allowedTargetRoots', type: 'list',
+          maskedPlaceholder: 'API Key configured (enter new key to change)',
+          plainPlaceholder: 'Your Lidarr API Key' },
+        { key: 'library_manager', id: 'libraryManager', type: 'select', default: 'lidarr' },
+        { key: 'trackseer_url', id: 'trackseerUrl', type: 'text', default: 'http://trackseerr:5250' },
+        { key: 'feed_token', id: 'feedToken', type: 'secret', default: '',
+                  maskedPlaceholder: 'Trackseerr API Key configured (enter new key to change)',
+                  plainPlaceholder: 'Trackseerr API Key' },
+        { key: 'trackseer_username', id: 'trackseerUsername', type: 'text', default: '' },
+                { key: 'trackseer_password', id: 'trackseerPassword', type: 'secret', default: '',
+                  trim: false,
+                  maskedPlaceholder: 'Trackseerr Password configured (enter new password to change)',
+                  plainPlaceholder: 'Trackseerr Password' },
+            { key: 'allowed_target_roots', id: 'allowedTargetRoots', type: 'list',
       default: ['/downloads', '/media/Music'] },
     { key: 'output_format', id: 'outputFormat', type: 'select', default: 'mp3' },
     { key: 'quality', id: 'quality', type: 'select', default: '320k' },
@@ -93,7 +103,8 @@ const CONFIG_FIELDS = [
 
 const QUALITY_FIELD = CONFIG_FIELDS.find(f => f.key === 'quality');
 const COOKIES_FIELD = CONFIG_FIELDS.find(f => f.type === 'sharedSecret');
-const SECRET_KEYS = ['lidarr_api_key', 'spotify_client_secret', 'discogs_token',
+const SECRET_KEYS = ['lidarr_api_key', 'feed_token', 'trackseer_password',
+    'spotify_client_secret', 'discogs_token',
     'acoustid_api_key', 'acoustid_user_key', 'auth_token'];
 
 function fieldElements(desc) {
@@ -156,10 +167,11 @@ function readField(desc, savedFlags) {
     let value;
     switch (desc.type) {
         case 'secret':
-        case 'sharedSecret':
-            value = String(el.value || '').trim();
-            if (!value && savedFlags[desc.key]) return '***KEEP_EXISTING***';
-            return value;
+                case 'sharedSecret':
+                    value = String(el.value || '');
+                    if (desc.trim !== false) value = value.trim();
+                    if (!value && savedFlags[desc.key]) return '***KEEP_EXISTING***';
+                    return value;
         case 'bool':
         case 'boolDefaultOn':
             return !!el.checked;
@@ -244,6 +256,14 @@ async function loadConfiguration() {
         loadField(QUALITY_FIELD, config, savedFlags);
         CONFIG_FIELDS.forEach(wireConfigField);
 
+        // Reflect the persisted backend in the status.
+                syncLibraryManagerUI();
+        const libraryManagerSelect = document.getElementById('libraryManager');
+        if (libraryManagerSelect && libraryManagerSelect.dataset.bound !== 'true') {
+            libraryManagerSelect.dataset.bound = 'true';
+            libraryManagerSelect.addEventListener('change', syncLibraryManagerUI);
+        }
+
         // Historical projection with no persisted key: keep it out of the
         // save payload so the server contract does not change.
         const plexUrl = document.getElementById('plexUrl');
@@ -287,6 +307,77 @@ async function loadConfiguration() {
     }
 }
 
+// Library Manager switch: reflect the persisted backend in the status.
+function syncLibraryManagerUI() {
+    const select = document.getElementById('libraryManager');
+    const status = document.getElementById('libraryManagerStatus');
+    if (!select) return;
+
+    const trackseer = select.value === 'trackseer';
+    if (status) status.textContent = trackseer ? 'Active: Trackseerr' : 'Active: Lidarr';
+}
+
+// Test the Trackseerr backend from its own tile.
+async function testTrackseerConnection() {
+    const result = document.getElementById('trackseerConnectionResult');
+    const url = (document.getElementById('trackseerUrl')?.value || '').trim();
+    const username = (document.getElementById('trackseerUsername')?.value || '').trim();
+    const passwordInput = document.getElementById('trackseerPassword');
+    const password = passwordInput?.value || '';
+    const hasSavedPassword = passwordInput?.dataset?.hasSavedKey === 'true';
+
+    if (result) {
+        result.className = 'message info';
+        result.textContent = 'Testing connection...';
+    }
+
+    try {
+        if (!url) {
+            if (result) {
+                result.className = 'message error';
+                result.textContent = 'Enter a Trackseerr URL';
+            }
+            return;
+        }
+        if (!username) {
+            if (result) {
+                result.className = 'message error';
+                result.textContent = 'Enter Trackseerr username';
+            }
+            return;
+        }
+        if (!password && !hasSavedPassword) {
+            if (result) {
+                result.className = 'message error';
+                result.textContent = 'Enter Trackseerr password';
+            }
+            return;
+        }
+
+        const payload = {
+            trackseer_url: url,
+            trackseer_username: username,
+        };
+        if (password) payload.trackseer_password = password;
+
+        const response = await fetch('/api/test-trackseer', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (result) {
+            result.className = data.success ? 'message success' : 'message error';
+            result.textContent = data.message || data.error || (data.success ? 'Connected' : 'Connection failed');
+        }
+    } catch (error) {
+        if (result) {
+            result.className = 'message error';
+            result.textContent = 'Connection test failed: ' + error.message;
+        }
+    }
+}
+
 // Save configuration — serialized from the config slice through descriptors.
 async function saveConfiguration() {
     try {
@@ -313,16 +404,16 @@ async function saveConfiguration() {
         // Client-side guard: an enabled proxy needs a URL. The server
         // re-checks (and probes) this on save; this just fails fast for the empty case.
         if (config.meta_tronome_enabled && !String(config.meta_tronome_url || '').trim()) {
-            showNotification('❌ Meta-tronome proxy is enabled but no URL is set. Disable it or provide a URL.', 'error');
-            return;
-        }
+                    showNotification('❌ Meta-tronome proxy is enabled but no URL is set. Disable it or provide a URL.', 'error');
+                    return false;
+                }
         config.lidarr_path_mapping = getPathMappings();
         config.source_priorities = getSourcePriorities();   // state, not DOM text
         config.youtube_cookies = cfg[COOKIES_FIELD.key];
         if (!Array.isArray(config.allowed_target_roots) || !config.allowed_target_roots.length) {
-            showNotification('Allowed target roots must contain at least one path.', 'error');
-            return;
-        }
+                    showNotification('Allowed target roots must contain at least one path.', 'error');
+                    return false;
+                }
 
         const loggable = Object.assign({}, config);
         for (const key of SECRET_KEYS) {
@@ -350,28 +441,31 @@ async function saveConfiguration() {
         const data = await response.json();
 
         if (data.success) {
-            showNotification('✅ Configuration saved successfully!', 'success');
-            // Reload so an environment-set root list is displayed as the
-            // effective value instead of a browser-sent override.
-            await loadConfiguration();
+                    showNotification('✅ Configuration saved successfully!', 'success');
+                    // Reload so an environment-set root list is displayed as the
+                    // effective value instead of a browser-sent override.
+                    await loadConfiguration();
 
-            // If we saved a new API key, update the marker and clear the field.
-            if (apiKeyValue) {
-                savedFlags.lidarr_api_key = true;
-                CONFIG_STATE.patch('config', { __savedFlags: savedFlags },
-                    { source: 'save' });
-                apiKeyField.dataset.hasSavedKey = 'true';
-                apiKeyField.placeholder = 'API Key configured (enter new key to change)';
-                apiKeyField.value = '';
-            }
-        } else {
-            showNotification('❌ Error: ' + (data.error || 'Unknown error'), 'error');
-        }
-    } catch (error) {
-        console.error('Error saving configuration:', error);
-        showNotification('❌ Failed to save: ' + error.message, 'error');
-    }
-}
+                    // If we saved a new API key, update the marker and clear the field.
+                                if (apiKeyValue) {
+                                    savedFlags.lidarr_api_key = true;
+                                    CONFIG_STATE.patch('config', { __savedFlags: savedFlags },
+                                        { source: 'save' });
+                                    apiKeyField.dataset.hasSavedKey = 'true';
+                                    apiKeyField.placeholder = 'API Key configured (enter new key to change)';
+                                    apiKeyField.value = '';
+                                }
+                                return true;
+                            } else {
+                                showNotification('❌ Error: ' + (data.error || 'Unknown error'), 'error');
+                                return false;
+                            }
+                        } catch (error) {
+                            console.error('Error saving configuration:', error);
+                            showNotification('❌ Failed to save: ' + error.message, 'error');
+                            return false;
+                        }
+                    }
 
 // Test Lidarr connection
 async function testLidarrConnection() {
@@ -427,15 +521,25 @@ async function testMetaTronomeConnection() {
     if (!resultDiv) return;
 
     if (!url) {
-        resultDiv.className = 'message error';
-        resultDiv.textContent = 'Please enter a meta-tronome URL first.';
-        return;
-    }
+            resultDiv.className = 'message error';
+            resultDiv.textContent = 'Please enter a meta-tronome URL first.';
+            return;
+        }
 
-    resultDiv.className = 'message info';
-    resultDiv.textContent = 'Testing connection...';
+        // Persist the URL/allowed hosts first so the server-side SSRF allowlist
+        // includes them, even when auth is disabled and no META_TRONOME_ALLOWED_HOSTS
+        // env value is set.
+        const saved = await saveConfiguration();
+        if (!saved) {
+            resultDiv.className = 'message error';
+            resultDiv.textContent = 'Could not save settings; fix the errors and try again.';
+            return;
+        }
 
-    try {
+        resultDiv.className = 'message info';
+        resultDiv.textContent = 'Testing connection...';
+
+        try {
         const response = await fetch('/api/test-meta-tronome', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
