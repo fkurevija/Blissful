@@ -53,29 +53,29 @@ def test_save_persists_meta_tronome_settings(tmp_path):
     assert cfg['meta_tronome_allowed_hosts'] == 'meta-tronome-primary,172.28.0.10'
 
 
-def test_save_persists_trackseer_url(tmp_path):
+def test_save_persists_trackseerr_url(tmp_path):
     cm = ConfigManager(config_file=str(tmp_path / 'config.json'))
-    saved = cm.save_config({'trackseer_url': 'http://trackseerr:5250/'})
+    saved = cm.save_config({'trackseerr_url': 'http://trackseerr:5250/'})
     assert saved
-    assert cm.get_config()['trackseer_url'] == 'http://trackseerr:5250'
+    assert cm.get_config()['trackseerr_url'] == 'http://trackseerr:5250'
 
 
-def test_save_persists_trackseer_login_credentials(tmp_path):
+def test_save_persists_trackseerr_login_credentials(tmp_path):
     cm = ConfigManager(config_file=str(tmp_path / 'config.json'))
     saved = cm.save_config({
-        'trackseer_url': 'http://trackseerr:5250/',
-        'trackseer_username': 'admin',
-        'trackseer_password': 'p@ss word ',
+        'trackseerr_url': 'http://trackseerr:5250/',
+        'trackseerr_username': 'admin',
+        'trackseerr_password': 'p@ss word ',
     })
     assert saved
     cfg = cm.get_config()
-    assert cfg['trackseer_username'] == 'admin'
+    assert cfg['trackseerr_username'] == 'admin'
     # The password is trimmed by the UI's generic secret reader; the config
     # manager itself must not add or remove whitespace beyond what is sent.
-    assert cfg['trackseer_password'] == 'p@ss word '
+    assert cfg['trackseerr_password'] == 'p@ss word '
 
 
-def test_test_trackseer_logs_in_and_stores_user_id(monkeypatch, tmp_path):
+def test_test_trackseerr_logs_in_and_stores_user_id(monkeypatch, tmp_path):
     from flask import Flask
     from extend.routes import register_routes
 
@@ -124,7 +124,7 @@ def test_test_trackseer_logs_in_and_stores_user_id(monkeypatch, tmp_path):
         created['kwargs'] = kwargs
         return client
 
-    monkeypatch.setattr('extend.routes.create_trackseer_client', fake_create)
+    monkeypatch.setattr('extend.routes.create_trackseerr_client', fake_create)
     register_routes(
         app=app, config_manager=cfg, lidarr_client=Stub,
         download_manager=Stub(), audio_converter=Stub(), source_manager=Stub(),
@@ -136,10 +136,10 @@ def test_test_trackseer_logs_in_and_stores_user_id(monkeypatch, tmp_path):
     headers = {'Authorization': 'Bearer ' + token}
 
     with app.test_client() as client:
-        resp = client.post('/api/test-trackseer', json={
-            'trackseer_url': 'http://trackseerr:5250',
-            'trackseer_username': 'admin',
-            'trackseer_password': 'secret',
+        resp = client.post('/api/test-trackseerr', json={
+            'trackseerr_url': 'http://trackseerr:5250',
+            'trackseerr_username': 'admin',
+            'trackseerr_password': 'secret',
         }, headers=headers)
         assert resp.status_code == 200
         data = resp.get_json()
@@ -148,12 +148,12 @@ def test_test_trackseer_logs_in_and_stores_user_id(monkeypatch, tmp_path):
         assert created['client'].login_called
         assert created['kwargs']['feed_token'] == ''
         saved_cfg = cfg.get_config()
-        assert saved_cfg['trackseer_user_id'] == 42
-        assert saved_cfg['trackseer_username'] == 'admin'
-        assert saved_cfg['trackseer_password'] == 'secret'
+        assert saved_cfg['trackseerr_user_id'] == 42
+        assert saved_cfg['trackseerr_username'] == 'admin'
+        assert saved_cfg['trackseerr_password'] == 'secret'
 
         # Library paths use the login session, not the old API key.
-        saved_cfg['library_manager'] = 'trackseer'
+        saved_cfg['library_manager'] = 'trackseerr'
         cfg.save_config(saved_cfg)
         resp = client.post('/api/library-paths', json={}, headers=headers)
         assert resp.status_code == 200, resp.get_json()
@@ -161,10 +161,10 @@ def test_test_trackseer_logs_in_and_stores_user_id(monkeypatch, tmp_path):
         assert data['success']
         assert data['paths'] == [{'lidarr_path': '/music/Artist/Album',
                                  'suggested_local_path': '/music/Artist/Album'}]
-        assert cfg.get_config()['trackseer_user_id'] == 42
+        assert cfg.get_config()['trackseerr_user_id'] == 42
 
 
-def test_test_trackseer_blank_password_uses_saved(monkeypatch, tmp_path):
+def test_test_trackseerr_blank_password_uses_saved(monkeypatch, tmp_path):
     from flask import Flask
     from extend.routes import register_routes
 
@@ -206,7 +206,7 @@ def test_test_trackseer_blank_password_uses_saved(monkeypatch, tmp_path):
         created['kwargs'] = kwargs
         return client
 
-    monkeypatch.setattr('extend.routes.create_trackseer_client', fake_create)
+    monkeypatch.setattr('extend.routes.create_trackseerr_client', fake_create)
     register_routes(
         app=app, config_manager=cfg, lidarr_client=Stub,
         download_manager=Stub(), audio_converter=Stub(), source_manager=Stub(),
@@ -215,27 +215,27 @@ def test_test_trackseer_blank_password_uses_saved(monkeypatch, tmp_path):
         job_manager=None,
     )
     cfg.save_config({
-        'trackseer_url': 'http://trackseerr:5250',
-        'trackseer_username': 'old-user',
-        'trackseer_password': 'saved-secret',
+        'trackseerr_url': 'http://trackseerr:5250',
+        'trackseerr_username': 'old-user',
+        'trackseerr_password': 'saved-secret',
     })
     token = 'topsecret-topsecret-topsecret-topsecret'
     headers = {'Authorization': 'Bearer ' + token}
 
     with app.test_client() as client:
-        resp = client.post('/api/test-trackseer', json={
-            'trackseer_url': 'http://trackseerr:5250',
-            'trackseer_username': 'admin',
+        resp = client.post('/api/test-trackseerr', json={
+            'trackseerr_url': 'http://trackseerr:5250',
+            'trackseerr_username': 'admin',
         }, headers=headers)
         assert resp.status_code == 200, resp.get_json()
         assert resp.get_json()['success']
         assert created['kwargs']['password'] == 'saved-secret'
         saved_cfg = cfg.get_config()
-        assert saved_cfg['trackseer_password'] == 'saved-secret'
-        assert saved_cfg['trackseer_username'] == 'admin'
+        assert saved_cfg['trackseerr_password'] == 'saved-secret'
+        assert saved_cfg['trackseerr_username'] == 'admin'
 
 
-def test_library_paths_trackseer_paginated(monkeypatch, tmp_path):
+def test_library_paths_trackseerr_paginated(monkeypatch, tmp_path):
     from flask import Flask
     from extend.routes import register_routes
 
@@ -286,7 +286,7 @@ def test_library_paths_trackseer_paginated(monkeypatch, tmp_path):
         created['client'] = client
         return client
 
-    monkeypatch.setattr('extend.routes.create_trackseer_client', fake_create)
+    monkeypatch.setattr('extend.routes.create_trackseerr_client', fake_create)
     register_routes(
         app=app, config_manager=cfg, lidarr_client=Stub,
         download_manager=Stub(), audio_converter=Stub(), source_manager=Stub(),
@@ -295,11 +295,11 @@ def test_library_paths_trackseer_paginated(monkeypatch, tmp_path):
         job_manager=None,
     )
     cfg.save_config({
-        'library_manager': 'trackseer',
-        'trackseer_url': 'http://trackseerr:5250',
-        'trackseer_username': 'admin',
-        'trackseer_password': 'saved-secret',
-        'trackseer_user_id': 42,
+        'library_manager': 'trackseerr',
+        'trackseerr_url': 'http://trackseerr:5250',
+        'trackseerr_username': 'admin',
+        'trackseerr_password': 'saved-secret',
+        'trackseerr_user_id': 42,
     })
     token = 'topsecret-topsecret-topsecret-topsecret'
     headers = {'Authorization': 'Bearer ' + token}

@@ -23,20 +23,20 @@ class TrackManager:
 
     def __init__(self, config_manager, client, download_manager, audio_converter):
         self.config_manager = config_manager
-        # LibraryClient facade (Lidarr or Trackseer); built once, never per
-        # request. A bare LidarrClient/TrackseerClient is wrapped for callers
+        # LibraryClient facade (Lidarr or Trackseerr); built once, never per
+        # request. A bare LidarrClient/TrackseerrClient is wrapped for callers
         # that still pass one.
         self.client = as_library_client(
-            client, self._trackseer_user_id()
+            client, self._trackseerr_user_id()
         )
         self.download_manager = download_manager
         self.audio_converter = audio_converter
 
-    def _trackseer_user_id(self):
-        resolver = getattr(self.config_manager, 'resolve_trackseer_user_id', None)
+    def _trackseerr_user_id(self):
+        resolver = getattr(self.config_manager, 'resolve_trackseerr_user_id', None)
         if callable(resolver):
             return resolver()
-        return self.config_manager.get_setting('trackseer_user_id') or None
+        return self.config_manager.get_setting('trackseerr_user_id') or None
 
     def _backend(self) -> str:
         return getattr(self.client, 'backend', 'lidarr')
@@ -45,12 +45,12 @@ class TrackManager:
         """Whether the active backend can place files in a library.
 
         Lidarr mode keeps the old behaviour of skipping organization/rescan
-        when Lidarr is not configured; Trackseer mode always targets its
+        when Lidarr is not configured; Trackseerr mode always targets its
         library.
         """
         if self.client is None:
             return False
-        if self._backend() == 'trackseer':
+        if self._backend() == 'trackseerr':
             return True
         config = self.config_manager.get_config()
         return bool(config.get('lidarr_url') and config.get('lidarr_api_key'))

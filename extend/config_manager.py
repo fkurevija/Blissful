@@ -83,7 +83,7 @@ class ConfigManager:
         env_map = {
             'BLISSFUL_AUTH_TOKEN': 'auth_token',
             'LIDARR_URL': 'lidarr_url',
-            'TRACKSEER_URL': 'trackseer_url',
+            'TRACKSEERR_URL': 'trackseerr_url',
             'FEED_TOKEN': 'feed_token',
             'BLISSFUL_ALLOWED_TARGET_ROOTS': 'allowed_target_roots',
             'LIDARR_API_KEY': 'lidarr_api_key',
@@ -154,16 +154,16 @@ class ConfigManager:
         """
         return {
             'lidarr_url': '',
-            'trackseer_url': 'http://trackseerr:5250',
+            'trackseerr_url': 'http://trackseerr:5250',
             'feed_token': '',
             'lidarr_api_key': '',
             # Library backend used by RequestManager/TrackManager. Persisted so
             # the UI switch survives restarts; BLISSFUL_REQUEST_BACKEND is only
             # a fallback when the key was never saved.
             'library_manager': 'lidarr',
-            'trackseer_user_id': 0,
-            'trackseer_username': '',
-            'trackseer_password': '',
+            'trackseerr_user_id': 0,
+            'trackseerr_username': '',
+            'trackseerr_password': '',
             'ca_bundle': '',
             'output_format': 'mp3',
             'quality': '320k',
@@ -596,11 +596,11 @@ class ConfigManager:
         # never silently redirect requests to the wrong backend.
         if 'library_manager' in config:
             manager = str(config['library_manager']).strip().lower()
-            if manager in ('lidarr', 'trackseer'):
+            if manager in ('lidarr', 'trackseerr'):
                 validated['library_manager'] = manager
 
-        if 'trackseer_user_id' in config:
-            raw = config['trackseer_user_id']
+        if 'trackseerr_user_id' in config:
+            raw = config['trackseerr_user_id']
             if isinstance(raw, bool):
                 user_id = 0
             elif isinstance(raw, int):
@@ -613,21 +613,21 @@ class ConfigManager:
                     try:
                         user_id = int(text)
                     except ValueError:
-                        # Trackseer IDs can be alphanumeric (e.g. local admin).
+                        # Trackseerr IDs can be alphanumeric (e.g. local admin).
                         user_id = text
             if isinstance(user_id, int) and user_id >= 0:
-                validated['trackseer_user_id'] = user_id
+                validated['trackseerr_user_id'] = user_id
             elif isinstance(user_id, str) and user_id:
-                validated['trackseer_user_id'] = user_id
+                validated['trackseerr_user_id'] = user_id
 
-        if 'trackseer_username' in config:
-            validated['trackseer_username'] = str(config['trackseer_username']).strip()
-        if 'trackseer_password' in config:
+        if 'trackseerr_username' in config:
+            validated['trackseerr_username'] = str(config['trackseerr_username']).strip()
+        if 'trackseerr_password' in config:
             # Passwords may legitimately contain leading/trailing whitespace;
             # preserve them exactly rather than trimming.
-            value = config['trackseer_password']
+            value = config['trackseerr_password']
             if value not in ('***KEEP_EXISTING***', '***MASKED***'):
-                validated['trackseer_password'] = str(value)
+                validated['trackseerr_password'] = str(value)
         if 'feed_token' in config:
             value = config['feed_token']
             if value not in ('***KEEP_EXISTING***', '***MASKED***'):
@@ -759,8 +759,8 @@ class ConfigManager:
             validated['meta_tronome_url'] = str(config['meta_tronome_url']).rstrip('/')
         if 'meta_tronome_urls' in config:
             validated['meta_tronome_urls'] = str(config['meta_tronome_urls']).strip()
-        if 'trackseer_url' in config:
-            validated['trackseer_url'] = str(config['trackseer_url']).rstrip('/')
+        if 'trackseerr_url' in config:
+            validated['trackseerr_url'] = str(config['trackseerr_url']).rstrip('/')
         for key in ('spotify_client_id', 'spotify_client_secret', 'auth_token',
                     'youtube_cookies', 'feed_token', 'meta_tronome_allowed_hosts',
                     'discogs_token', 'discogs_consumer_key',
@@ -905,23 +905,23 @@ class ConfigManager:
         """
         if 'library_manager' in self._file_keys:
             value = str(self.config.get('library_manager') or '').strip().lower()
-            if value in ('lidarr', 'trackseer'):
+            if value in ('lidarr', 'trackseerr'):
                 return value
         env_value = (os.environ.get('BLISSFUL_REQUEST_BACKEND') or '').strip().lower()
-        if env_value in ('lidarr', 'trackseer'):
+        if env_value in ('lidarr', 'trackseerr'):
             return env_value
         return 'lidarr'
 
-    def resolve_trackseer_user_id(self) -> Optional[Union[int, str]]:
-        """Return the Trackseer user ID to send with requests.
+    def resolve_trackseerr_user_id(self) -> Optional[Union[int, str]]:
+        """Return the Trackseerr user ID to send with requests.
 
-        The persisted value wins when present; ``BLISSFUL_TRACKSEER_USER_ID``
-        fills in when the setting was never saved (or is zero/unset). Trackseer
+        The persisted value wins when present; ``BLISSFUL_TRACKSEERR_USER_ID``
+        fills in when the setting was never saved (or is zero/unset). Trackseerr
         IDs may be numeric or alphanumeric (local admin accounts), so strings
         are preserved instead of being coerced to int.
         """
-        if 'trackseer_user_id' in self._file_keys:
-            raw = self.config.get('trackseer_user_id')
+        if 'trackseerr_user_id' in self._file_keys:
+            raw = self.config.get('trackseerr_user_id')
             if isinstance(raw, str) and raw.strip() and raw.strip() != '0':
                 return raw.strip()
             try:
@@ -930,7 +930,7 @@ class ConfigManager:
                 user_id = 0
             if user_id > 0:
                 return user_id
-        env_value = (os.environ.get('BLISSFUL_TRACKSEER_USER_ID') or '').strip()
+        env_value = (os.environ.get('BLISSFUL_TRACKSEERR_USER_ID') or '').strip()
         if env_value:
             try:
                 return int(env_value)

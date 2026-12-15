@@ -108,7 +108,7 @@ class FailedImportsRetry:
             library_client = lidarr_client_class
         self.config_manager = config_manager
         # The injected client is used as-is (wrapped in LibraryClient when it
-        # is a raw Lidarr/Trackseer client).  It is never constructed from
+        # is a raw Lidarr/Trackseerr client).  It is never constructed from
         # lidarr_url/lidarr_api_key here.
         self.library_client = resolve_library_client(library_client,
                                                      config_manager)
@@ -494,11 +494,11 @@ class FailedImportsRetry:
             entry.update(status='failed',
                          reason=self._client_error or 'Lidarr client unavailable')
             return entry
-        if getattr(client, 'backend', None) == 'trackseer':
+        if getattr(client, 'backend', None) == 'trackseerr':
             entry.update(
                 status='failed',
                 reason=('Failed-import gap filling requires Lidarr '
-                        '(queue/ManualImport); Trackseer mode is not supported'))
+                        '(queue/ManualImport); Trackseerr mode is not supported'))
             return entry
 
         extra = {'album_id': aid}

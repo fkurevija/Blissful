@@ -15,18 +15,18 @@ class RequestManager:
 
     def __init__(self, config_manager, client):
         self.config_manager = config_manager
-        # A LibraryClient facade (Lidarr or Trackseer). Accepting a bare
-        # LidarrClient/TrackseerClient keeps older call sites working; the
+        # A LibraryClient facade (Lidarr or Trackseerr). Accepting a bare
+        # LidarrClient/TrackseerrClient keeps older call sites working; the
         # facade is built once, never per request.
         self.client = as_library_client(
-            client, self._trackseer_user_id()
+            client, self._trackseerr_user_id()
         )
 
-    def _trackseer_user_id(self):
-        resolver = getattr(self.config_manager, 'resolve_trackseer_user_id', None)
+    def _trackseerr_user_id(self):
+        resolver = getattr(self.config_manager, 'resolve_trackseerr_user_id', None)
         if callable(resolver):
             return resolver()
-        return self.config_manager.get_setting('trackseer_user_id') or None
+        return self.config_manager.get_setting('trackseerr_user_id') or None
 
     def _backend(self) -> str:
         return getattr(self.client, 'backend', 'lidarr')
@@ -34,9 +34,9 @@ class RequestManager:
     def _require_backend(self):
         """Return (config, None) or (None, error) for the active backend."""
         config = self.config_manager.get_config()
-        if self._backend() == 'trackseer':
-            if not config.get('trackseer_url'):
-                return None, 'Trackseer not configured'
+        if self._backend() == 'trackseerr':
+            if not config.get('trackseerr_url'):
+                return None, 'Trackseerr not configured'
         elif not config.get('lidarr_url') or not config.get('lidarr_api_key'):
             return None, 'Lidarr not configured'
         return config, None

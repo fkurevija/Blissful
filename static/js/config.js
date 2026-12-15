@@ -56,12 +56,12 @@ const CONFIG_FIELDS = [
           maskedPlaceholder: 'API Key configured (enter new key to change)',
           plainPlaceholder: 'Your Lidarr API Key' },
         { key: 'library_manager', id: 'libraryManager', type: 'select', default: 'lidarr' },
-        { key: 'trackseer_url', id: 'trackseerUrl', type: 'text', default: 'http://trackseerr:5250' },
+        { key: 'trackseerr_url', id: 'trackseerrUrl', type: 'text', default: 'http://trackseerr:5250' },
         { key: 'feed_token', id: 'feedToken', type: 'secret', default: '',
                   maskedPlaceholder: 'Trackseerr API Key configured (enter new key to change)',
                   plainPlaceholder: 'Trackseerr API Key' },
-        { key: 'trackseer_username', id: 'trackseerUsername', type: 'text', default: '' },
-                { key: 'trackseer_password', id: 'trackseerPassword', type: 'secret', default: '',
+        { key: 'trackseerr_username', id: 'trackseerrUsername', type: 'text', default: '' },
+                { key: 'trackseerr_password', id: 'trackseerrPassword', type: 'secret', default: '',
                   trim: false,
                   maskedPlaceholder: 'Trackseerr Password configured (enter new password to change)',
                   plainPlaceholder: 'Trackseerr Password' },
@@ -103,7 +103,7 @@ const CONFIG_FIELDS = [
 
 const QUALITY_FIELD = CONFIG_FIELDS.find(f => f.key === 'quality');
 const COOKIES_FIELD = CONFIG_FIELDS.find(f => f.type === 'sharedSecret');
-const SECRET_KEYS = ['lidarr_api_key', 'feed_token', 'trackseer_password',
+const SECRET_KEYS = ['lidarr_api_key', 'feed_token', 'trackseerr_password',
     'spotify_client_secret', 'discogs_token',
     'acoustid_api_key', 'acoustid_user_key', 'auth_token'];
 
@@ -313,16 +313,16 @@ function syncLibraryManagerUI() {
     const status = document.getElementById('libraryManagerStatus');
     if (!select) return;
 
-    const trackseer = select.value === 'trackseer';
-    if (status) status.textContent = trackseer ? 'Active: Trackseerr' : 'Active: Lidarr';
+    const trackseerr = select.value === 'trackseerr';
+    if (status) status.textContent = trackseerr ? 'Active: Trackseerr' : 'Active: Lidarr';
 }
 
 // Test the Trackseerr backend from its own tile.
-async function testTrackseerConnection() {
-    const result = document.getElementById('trackseerConnectionResult');
-    const url = (document.getElementById('trackseerUrl')?.value || '').trim();
-    const username = (document.getElementById('trackseerUsername')?.value || '').trim();
-    const passwordInput = document.getElementById('trackseerPassword');
+async function testTrackseerrConnection() {
+    const result = document.getElementById('trackseerrConnectionResult');
+    const url = (document.getElementById('trackseerrUrl')?.value || '').trim();
+    const username = (document.getElementById('trackseerrUsername')?.value || '').trim();
+    const passwordInput = document.getElementById('trackseerrPassword');
     const password = passwordInput?.value || '';
     const hasSavedPassword = passwordInput?.dataset?.hasSavedKey === 'true';
 
@@ -355,12 +355,12 @@ async function testTrackseerConnection() {
         }
 
         const payload = {
-            trackseer_url: url,
-            trackseer_username: username,
+            trackseerr_url: url,
+            trackseerr_username: username,
         };
-        if (password) payload.trackseer_password = password;
+        if (password) payload.trackseerr_password = password;
 
-        const response = await fetch('/api/test-trackseer', {
+        const response = await fetch('/api/test-trackseerr', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)

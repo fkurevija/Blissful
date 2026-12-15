@@ -3,7 +3,7 @@
 Blissful's managers used to construct a Lidarr client directly from the
 configuration.  They now receive a single client instance from
 ``create_request_client()`` and go through :class:`LibraryClient`, which normalises
-the Lidarr and Trackseer APIs so the managers do not need to know which backend
+the Lidarr and Trackseerr APIs so the managers do not need to know which backend
 is active.
 """
 
@@ -11,36 +11,36 @@ import logging
 from typing import Any, Dict, List, Optional, Union
 
 from extend.lidarr_client import LidarrClient
-from extend.trackseer_client import TrackseerClient
+from extend.trackseerr_client import TrackseerrClient
 
 logger = logging.getLogger(__name__)
 
 
 def as_library_client(client: Any,
-                      trackseer_user_id: Optional[Union[int, str]] = None) -> Any:
+                      trackseerr_user_id: Optional[Union[int, str]] = None) -> Any:
     """Return a :class:`LibraryClient` for *client*.
 
     Blissful already builds a facade, but older call sites (and tests) may pass
-    a bare LidarrClient/TrackseerClient. Wrapping an existing instance keeps
+    a bare LidarrClient/TrackseerrClient. Wrapping an existing instance keeps
     them working without constructing a client per request.
     """
     if isinstance(client, LibraryClient):
         return client
-    if isinstance(client, (LidarrClient, TrackseerClient)):
-        return LibraryClient(client, trackseer_user_id)
+    if isinstance(client, (LidarrClient, TrackseerrClient)):
+        return LibraryClient(client, trackseerr_user_id)
     return client
 
 
 class LibraryClient:
-    """Backend-neutral wrapper around LidarrClient or TrackseerClient."""
+    """Backend-neutral wrapper around LidarrClient or TrackseerrClient."""
 
-    def __init__(self, client: Any, trackseer_user_id: Optional[Union[int, str]] = None):
+    def __init__(self, client: Any, trackseerr_user_id: Optional[Union[int, str]] = None):
         self.client = client
-        self.trackseer_user_id = trackseer_user_id
-        self.backend = "trackseer" if isinstance(client, TrackseerClient) else "lidarr"
+        self.trackseerr_user_id = trackseerr_user_id
+        self.backend = "trackseerr" if isinstance(client, TrackseerrClient) else "lidarr"
 
-    def _trackseer(self) -> TrackseerClient:
-        if self.backend != "trackseer":
+    def _trackseerr(self) -> TrackseerrClient:
+        if self.backend != "trackseerr":
             raise RuntimeError("This operation requires Trackseerr.")
         return self.client
 
@@ -51,13 +51,13 @@ class LibraryClient:
 
     # ------------------------------------------------------------------ search
     def search_artists(self, term: str) -> List[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().search_artists(term) or []
+        if self.backend == "trackseerr":
+            return self._trackseerr().search_artists(term) or []
         return self._lidarr().search_artist_lidarr(term) or []
 
     def search_albums(self, term: str) -> List[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().search_albums(term) or []
+        if self.backend == "trackseerr":
+            return self._trackseerr().search_albums(term) or []
         # Lidarr's search endpoint is artist-oriented; fall back to an empty
         # result rather than pretending an album search succeeded.
         return []
@@ -76,8 +76,8 @@ class LibraryClient:
                 search_for_missing=search_for_missing,
             )
 
-        trackseer = self._trackseer()
-        if not self.trackseer_user_id:
+        trackseerr = self._trackseerr()
+        if not self.trackseerr_user_id:
             return {
                 "success": False,
                 "error": "Trackseerr user ID is not configured.",
@@ -87,7 +87,7 @@ class LibraryClient:
         foreign_id = artist_data.get("foreignArtistId") or artist_data.get("mbid")
         if artist_id is None and foreign_id:
             try:
-                resolved = trackseer.get_artist_by_foreign_id(str(foreign_id))
+                resolved = trackseerr.get_artist_by_foreign_id(str(foreign_id))
                 artist_id = resolved.get("id") if isinstance(resolved, dict) else None
             except Exception:
                 artist_id = None
@@ -97,57 +97,57 @@ class LibraryClient:
                 "error": "Trackseerr could not resolve the artist ID.",
             }
 
-        return trackseer.create_request("discography", [int(artist_id)], self.trackseer_user_id)
+        return trackseerr.create_request("discography", [int(artist_id)], self.trackseerr_user_id)
 
     # ------------------------------------------------------------------ library reads
     def get_album(self, album_id: int) -> Optional[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().get_album(int(album_id))
+        if self.backend == "trackseerr":
+            return self._trackseerr().get_album(int(album_id))
         return self._lidarr().get_album(int(album_id))
 
     def get_album_by_foreign_id(self, foreign_album_id: str) -> Optional[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().get_album_by_foreign_id(foreign_album_id)
+        if self.backend == "trackseerr":
+            return self._trackseerr().get_album_by_foreign_id(foreign_album_id)
         return self._lidarr().get_album_by_foreign_id(foreign_album_id)
 
     def get_album_tracks(self, album_id: int) -> List[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().get_album_tracks(int(album_id)) or []
+        if self.backend == "trackseerr":
+            return self._trackseerr().get_album_tracks(int(album_id)) or []
         return self._lidarr().get_album_tracks(int(album_id)) or []
 
     def get_artist(self, artist_id: int) -> Optional[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().get_artist(int(artist_id))
+        if self.backend == "trackseerr":
+            return self._trackseerr().get_artist(int(artist_id))
         return self._lidarr().get_artist(int(artist_id))
 
     def get_artist_by_foreign_id(self, foreign_artist_id: str) -> Optional[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().get_artist_by_foreign_id(foreign_artist_id)
+        if self.backend == "trackseerr":
+            return self._trackseerr().get_artist_by_foreign_id(foreign_artist_id)
         return self._lidarr().get_artist_by_foreign_id(foreign_artist_id)
 
     # ------------------------------------------------------------------ admin/operations
     def rescan_album(self, album_id: int) -> bool:
-        if self.backend == "trackseer":
+        if self.backend == "trackseerr":
             # Trackseerr has no album-rescan command in this API surface.
             logger.warning("Trackseerr does not support album rescans; skipping.")
             return False
         return self._lidarr().rescan_album(int(album_id))
 
     def get_root_folders(self) -> List[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().get_root_folders() or []
+        if self.backend == "trackseerr":
+            return self._trackseerr().get_root_folders() or []
         return self._lidarr().get_root_folders() or []
 
     def get_quality_profiles(self) -> List[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            return self._trackseer().get_quality_profiles() or []
+        if self.backend == "trackseerr":
+            return self._trackseerr().get_quality_profiles() or []
         return self._lidarr().get_quality_profiles() or []
 
     def get_missing_tracks(self, artist_id: Optional[int] = None) -> List[Dict[str, Any]]:
-        if self.backend == "trackseer":
-            data = self._trackseer().get_missing_tracks()
+        if self.backend == "trackseerr":
+            data = self._trackseerr().get_missing_tracks()
             if isinstance(data, dict):
-                # Trackseer's /api/missing/json may wrap the list; accept the
+                # Trackseerr's /api/missing/json may wrap the list; accept the
                 # common envelopes so callers always get a list.
                 for key in ('tracks', 'missing', 'items', 'records', 'data'):
                     value = data.get(key)
@@ -161,7 +161,7 @@ class LibraryClient:
         """Return Lidarr's naming format config when Lidarr is active.
 
         TrackManager uses this to keep downloaded filenames in Lidarr's format.
-        Trackseer has no equivalent endpoint in the current API surface, so it
+        Trackseerr has no equivalent endpoint in the current API surface, so it
         returns None and the caller falls back to default track naming.
         """
         if self.backend != "lidarr":
@@ -177,6 +177,6 @@ class LibraryClient:
             return None
 
     def test_connection(self) -> Dict[str, Any]:
-        if self.backend == "trackseer":
-            return self._trackseer().test_connection()
+        if self.backend == "trackseerr":
+            return self._trackseerr().test_connection()
         return self._lidarr().test_connection()

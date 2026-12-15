@@ -13,10 +13,10 @@ from .auth import (is_enabled, login_with_token, logout_session,
 from .login_throttle import LoginThrottle, RedisLoginThrottle
 from . import meta_tronome
 from .youtube_login import YouTubeLoginService
-from .trackseer_client import (
+from .trackseerr_client import (
     create_lidarr_client,
     create_request_client,
-    create_trackseer_client,
+    create_trackseerr_client,
 )
 
 logger = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
     Args:
         app: Flask application instance
         config_manager: Configuration manager
-        request_client: Request client (LidarrClient or TrackseerClient)
+        request_client: Request client (LidarrClient or TrackseerrClient)
         download_manager: Download manager
         audio_converter: Audio converter
         source_manager: Source manager
@@ -181,19 +181,19 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             health.update(system_utils.check_runtime_health())
         except Exception as exc:
             logger.warning("Runtime health check failed: %s", exc)
-        health['trackseer_reachable'] = False
+        health['trackseerr_reachable'] = False
         try:
             config = config_manager.get_config()
-            # Check Trackseer if configured
-            if config.get('trackseer_url') and config.get('feed_token'):
-                probe = create_trackseer_client(config_manager=config_manager)
-                health['trackseer_reachable'] = bool(probe.test_connection().get('success'))
+            # Check Trackseerr if configured
+            if config.get('trackseerr_url') and config.get('feed_token'):
+                probe = create_trackseerr_client(config_manager=config_manager)
+                health['trackseerr_reachable'] = bool(probe.test_connection().get('success'))
             # Also check Lidarr if configured (for backwards compatibility)
             if config.get('lidarr_url') and config.get('lidarr_api_key'):
                 probe = create_lidarr_client(config_manager=config_manager)
                 health['lidarr_reachable'] = bool(probe.test_connection().get('success'))
         except Exception as exc:
-            logger.debug("Trackseer/Lidarr health probe failed: %s", exc)
+            logger.debug("Trackseerr/Lidarr health probe failed: %s", exc)
         return jsonify(health)
 
     @app.route('/api/auth/status', methods=['GET'])
@@ -272,7 +272,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         if 'emby_api_key' in safe_config and safe_config['emby_api_key']:
             safe_config['emby_api_key'] = '***MASKED***'
         for secret_key in ('auth_token', 'spotify_client_secret', 'discogs_token',
-                           'youtube_cookies', 'feed_token', 'trackseer_password',
+                           'youtube_cookies', 'feed_token', 'trackseerr_password',
                            'discogs_consumer_key', 'discogs_consumer_secret',
                            'acoustid_api_key', 'acoustid_user_key'):
             if safe_config.get(secret_key):
@@ -808,27 +808,27 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         except Exception:
             logger.exception("Error testing Lidarr connection")
             return jsonify({'success': False, 'error': 'Unable to test Lidarr connection'}), 500
-    @app.route('/api/test-trackseer', methods=['POST'])
-    def test_trackseer_connection():
+    @app.route('/api/test-trackseerr', methods=['POST'])
+    def test_trackseerr_connection():
         """Test Trackseerr by logging in and persist the returned user ID."""
         try:
             data = _json_object()
             if data is None:
                 return jsonify({'success': False, 'error': 'JSON object required'}), 400
             saved = config_manager.get_config()
-            url = data.get('trackseer_url') or saved.get('trackseer_url', '')
-            username = data.get('trackseer_username') or saved.get('trackseer_username', '')
-            raw_password = data.get('trackseer_password')
+            url = data.get('trackseerr_url') or saved.get('trackseerr_url', '')
+            username = data.get('trackseerr_username') or saved.get('trackseerr_username', '')
+            raw_password = data.get('trackseerr_password')
             password_supplied = bool(raw_password) and raw_password not in (
                 '***MASKED***', '***KEEP_EXISTING***', '***')
-            password = raw_password if password_supplied else saved.get('trackseer_password', '')
+            password = raw_password if password_supplied else saved.get('trackseerr_password', '')
             if not url:
-                return jsonify({'success': False, 'error': 'Trackseer URL is required'}), 400
+                return jsonify({'success': False, 'error': 'Trackseerr URL is required'}), 400
             if not username or not password:
                 return jsonify({'success': False,
                                 'error': 'Trackseerr username and password are required'}), 400
 
-            client = create_trackseer_client(
+            client = create_trackseerr_client(
                 url=url, feed_token='', username=username, password=password,
                 config_manager=config_manager)
             login = client.login()
@@ -838,13 +838,13 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             user = login.get('user') or {}
             user_id = user.get('id')
             save = {
-                'trackseer_url': url,
-                'trackseer_username': username,
+                'trackseerr_url': url,
+                'trackseerr_username': username,
             }
             if password_supplied:
-                save['trackseer_password'] = password
+                save['trackseerr_password'] = password
             if user_id not in (None, '', 0):
-                save['trackseer_user_id'] = user_id
+                save['trackseerr_user_id'] = user_id
             if not config_manager.save_config(save):
                 return jsonify({'success': False,
                                 'error': 'Logged in, but could not save the Trackseerr user ID'}), 500
@@ -929,16 +929,16 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 return jsonify({'success': False, 'error': 'JSON object required'}), 400
             saved = config_manager.get_config()
             manager = str(saved.get('library_manager') or 'lidarr').strip().lower()
-            if manager == 'trackseer':
-                url = str(saved.get('trackseer_url') or '').strip()
-                username = str(saved.get('trackseer_username') or '').strip()
-                password = str(saved.get('trackseer_password') or '')
+            if manager == 'trackseerr':
+                url = str(saved.get('trackseerr_url') or '').strip()
+                username = str(saved.get('trackseerr_username') or '').strip()
+                password = str(saved.get('trackseerr_password') or '')
                 if not url:
-                    return jsonify({'success': False, 'error': 'Trackseer URL is required'}), 400
+                    return jsonify({'success': False, 'error': 'Trackseerr URL is required'}), 400
                 if not username or not password:
                     return jsonify({'success': False,
                                     'error': 'Trackseerr username and password are required'}), 400
-                client = create_trackseer_client(
+                client = create_trackseerr_client(
                     url=url, feed_token='', username=username, password=password,
                     config_manager=config_manager)
                 login = client.login()
@@ -947,7 +947,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 user = login.get('user') or {}
                 user_id = user.get('id')
                 if user_id not in (None, '', 0):
-                    config_manager.save_config({'trackseer_user_id': user_id})
+                    config_manager.save_config({'trackseerr_user_id': user_id})
                 label = 'Trackseerr'
             else:
                 url = str(saved.get('lidarr_url') or '').strip()
@@ -966,7 +966,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 # to the paths of the albums in its library.
                 logger.info("Library manager root-folder endpoint unavailable; using library items")
                 paths = []
-            if not paths and manager == 'trackseer':
+            if not paths and manager == 'trackseerr':
                 try:
                     if hasattr(client, 'get_library_albums_paginated'):
                         albums = client.get_library_albums_paginated() or []

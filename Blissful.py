@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 # Import configuration and managers from extend folder
 from extend.config_manager import ConfigManager
-from extend.trackseer_client import create_request_client, create_lidarr_client
+from extend.trackseerr_client import create_request_client, create_lidarr_client
 from extend.library_client import LibraryClient
 from extend.download_manager import DownloadManager
 from extend.audio_converter import AudioConverter
@@ -137,12 +137,12 @@ logger.info("🔧 Initializing modular managers...")
 
 auth_manager = AuthManager(config_manager)
 
-# One facade for the whole app: Lidarr or Trackseer according to the
+# One facade for the whole app: Lidarr or Trackseerr according to the
 # persisted library_manager setting (config first, env fallback). Managers
 # receive the instance and never construct a client per request.
 library_client = LibraryClient(
     create_request_client(config_manager),
-    config_manager.resolve_trackseer_user_id(),
+    config_manager.resolve_trackseerr_user_id(),
 )
 request_manager = RequestManager(config_manager, library_client)
 album_manager = AlbumManager(config_manager, library_client, download_manager, audio_converter)
@@ -153,7 +153,7 @@ job_manager = JobManager(config_manager, album_manager,
                          storage_path='/app/downloads/jobs.json')
 failed_track_cache = FailedTrackCache(storage_path='config/failed_tracks.json')
 # Failed-import retry and wanted search act on Lidarr's queue, so they keep a
-# Lidarr client even when the request/library backend is Trackseer.
+# Lidarr client even when the request/library backend is Trackseerr.
 queue_client = create_lidarr_client(config_manager=config_manager)
 failed_imports = FailedImportsRetry(config_manager, queue_client,
                                     download_manager, album_manager, job_manager)

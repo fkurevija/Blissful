@@ -6,17 +6,17 @@ from typing import Any, Dict, List, Optional, Union
 logger = logging.getLogger(__name__)
 
 
-class TrackseerClient:
-    """Client for interacting with Trackseer API"""
+class TrackseerrClient:
+    """Client for interacting with Trackseerr API"""
 
     def __init__(self, url: str, feed_token: str = "",
                  username: str = "", password: str = ""):
         """
-        Initialize Trackseer client
+        Initialize Trackseerr client
 
         Args:
-            url: Trackseer base URL (e.g., http://trackseerr:5250)
-            feed_token: Trackseer feed token (optional, for webhook/feeds)
+            url: Trackseerr base URL (e.g., http://trackseerr:5250)
+            feed_token: Trackseerr feed token (optional, for webhook/feeds)
             username: Trackseerr username (optional, for login/session)
             password: Trackseerr password (optional, for login/session)
         """
@@ -74,14 +74,14 @@ class TrackseerClient:
                     'error': f'Trackseerr login failed with status code: {response.status_code}'}
         except requests.exceptions.ConnectionError:
             return {'success': False,
-                    'error': 'Could not connect to Trackseer. Please check the URL.'}
+                    'error': 'Could not connect to Trackseerr. Please check the URL.'}
         except Exception as e:
-            logger.error(f"Error logging in to Trackseer: {e}")
+            logger.error(f"Error logging in to Trackseerr: {e}")
             return {'success': False, 'error': str(e)}
 
     def test_connection(self) -> Dict[str, Any]:
         """
-        Test connection to Trackseer
+        Test connection to Trackseerr
 
         Returns:
             Dict with success status and message
@@ -97,7 +97,7 @@ class TrackseerClient:
                 data = response.json()
                 return {
                     'success': True,
-                    'message': f"Connected to Trackseer v{data.get('version', 'unknown')}",
+                    'message': f"Connected to Trackseerr v{data.get('version', 'unknown')}",
                     'version': data.get('version')
                 }
             elif response.status_code == 401:
@@ -113,17 +113,17 @@ class TrackseerClient:
         except requests.exceptions.ConnectionError:
             return {
                 'success': False,
-                'error': 'Could not connect to Trackseer. Please check the URL.'
+                'error': 'Could not connect to Trackseerr. Please check the URL.'
             }
         except Exception as e:
-            logger.error(f"Error testing Trackseer connection: {e}")
+            logger.error(f"Error testing Trackseerr connection: {e}")
             return {
                 'success': False,
                 'error': str(e)
             }
 
     def _headers(self) -> Dict[str, str]:
-        """Get headers for Trackseer API requests"""
+        """Get headers for Trackseerr API requests"""
         headers = {
             'Content-Type': 'application/json',
             'Accept': 'application/json'
@@ -133,21 +133,21 @@ class TrackseerClient:
         return headers
 
     def _get(self, path: str, params: Optional[Dict[str, str]] = None) -> Any:
-        """Make GET request to Trackseer API"""
+        """Make GET request to Trackseerr API"""
         url = f"{self.url}{path}"
         response = self.session.get(url, headers=self._headers(), params=params, timeout=10)
         response.raise_for_status()
         return response.json()
 
     def _post(self, path: str, json_data: Optional[Dict[str, Any]] = None) -> Any:
-        """Make POST request to Trackseer API"""
+        """Make POST request to Trackseerr API"""
         url = f"{self.url}{path}"
         response = self.session.post(url, headers=self._headers(), json=json_data, timeout=10)
         response.raise_for_status()
         return response.json()
 
     def _post_sync(self, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
-        """Make POST request to Trackseer sync webhook"""
+        """Make POST request to Trackseerr sync webhook"""
         url = f"{self.url}{path}"
         response = self.session.post(url, headers=self._headers(), json=payload, timeout=10)
         response.raise_for_status()
@@ -333,29 +333,29 @@ def _config_dict(config_manager) -> Dict[str, Any]:
         return {}
 
 
-def create_trackseer_client(
+def create_trackseerr_client(
     url: Optional[str] = None,
     feed_token: Optional[str] = None,
     username: Optional[str] = None,
     password: Optional[str] = None,
     config_manager=None,
-) -> TrackseerClient:
-    """Factory function to create TrackseerClient from config/environment.
+) -> TrackseerrClient:
+    """Factory function to create TrackseerrClient from config/environment.
 
     Explicit arguments win, then the persisted config, then the environment,
     then the Docker service default.
     """
     cfg = _config_dict(config_manager)
     if url is None:
-        url = cfg.get('trackseer_url') or os.environ.get('TRACKSEER_URL') \
+        url = cfg.get('trackseerr_url') or os.environ.get('TRACKSEERR_URL') \
             or 'http://trackseerr:5250'
     if feed_token is None:
         feed_token = cfg.get('feed_token') or os.environ.get('FEED_TOKEN') or ''
     if username is None:
-        username = cfg.get('trackseer_username') or os.environ.get('TRACKSEER_USERNAME') or ''
+        username = cfg.get('trackseerr_username') or os.environ.get('TRACKSEERR_USERNAME') or ''
     if password is None:
-        password = cfg.get('trackseer_password') or os.environ.get('TRACKSEER_PASSWORD') or ''
-    return TrackseerClient(url, feed_token, username, password)
+        password = cfg.get('trackseerr_password') or os.environ.get('TRACKSEERR_PASSWORD') or ''
+    return TrackseerrClient(url, feed_token, username, password)
 
 
 def create_lidarr_client(
@@ -380,20 +380,20 @@ def create_lidarr_client(
 def _env_request_backend() -> str:
     """Return BLISSFUL_REQUEST_BACKEND when it names a known backend."""
     value = (os.environ.get('BLISSFUL_REQUEST_BACKEND') or '').strip().lower()
-    return value if value in ('lidarr', 'trackseer') else 'lidarr'
+    return value if value in ('lidarr', 'trackseerr') else 'lidarr'
 
 
-def _resolve_trackseer(config_manager, use_trackseer: Optional[bool]) -> bool:
-    """Choose Trackseer mode: explicit arg, persisted config, then env."""
-    if use_trackseer is not None:
-        return bool(use_trackseer)
+def _resolve_trackseerr(config_manager, use_trackseerr: Optional[bool]) -> bool:
+    """Choose Trackseerr mode: explicit arg, persisted config, then env."""
+    if use_trackseerr is not None:
+        return bool(use_trackseerr)
     if config_manager is not None and hasattr(config_manager, 'resolve_library_manager'):
-        return config_manager.resolve_library_manager() == 'trackseer'
-    return _env_request_backend() == 'trackseer'
+        return config_manager.resolve_library_manager() == 'trackseerr'
+    return _env_request_backend() == 'trackseerr'
 
 
 def create_request_client(config_manager=None,
-                         use_trackseer: Optional[bool] = None):
+                         use_trackseerr: Optional[bool] = None):
     """Factory function to create the configured request client.
 
     Pass the :class:`~extend.config_manager.ConfigManager` to honor the
@@ -401,6 +401,6 @@ def create_request_client(config_manager=None,
     ``BLISSFUL_REQUEST_BACKEND`` as a fallback). Without a config manager the
     environment is used, which keeps existing callers working.
     """
-    if _resolve_trackseer(config_manager, use_trackseer):
-        return create_trackseer_client(config_manager=config_manager)
+    if _resolve_trackseerr(config_manager, use_trackseerr):
+        return create_trackseerr_client(config_manager=config_manager)
     return create_lidarr_client(config_manager=config_manager)
