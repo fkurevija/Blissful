@@ -34,7 +34,7 @@ def test_trackseer_client_falls_back_to_trackseerr_service_name(tmp_path, monkey
 
 
 def test_lidarr_tab_placeholder_uses_trackseerr_service_name():
-    html = (APP_DIR / 'templates/tabs/lidarr_tab.html').read_text(encoding='utf-8')
+    html = (APP_DIR / 'templates/tabs/library-manager_tab.html').read_text(encoding='utf-8')
     assert f'placeholder="{EXPECTED_URL}"' in html
     # The typo must not linger anywhere in the library tab.
     assert 'http://trackseer:5250' not in html
