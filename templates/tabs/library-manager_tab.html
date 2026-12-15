@@ -1,0 +1,67 @@
+﻿<!-- Tab: Library -->
+<div id="library-tab" class="tab-content active">
+    <div class="card">
+        <h2>Library Manager</h2>
+        <div class="form-group">
+            <label for="libraryManager">Library backend</label>
+            <select id="libraryManager" name="library_manager">
+                <option value="lidarr">Lidarr</option>
+                <option value="trackseerr">Trackseerr</option>
+            </select>
+            <small id="libraryManagerStatus">Active: Lidarr</small>
+        </div>
+        <small>Inactive backend settings are preserved. Choose one backend to manage the library.</small>
+    </div>
+
+    <div class="card">
+        <h2>Trackseerr</h2>
+        <form id="trackseerrForm">
+            <div class="form-group">
+                <label for="trackseerrUrl">Trackseerr URL</label>
+                <input type="text" id="trackseerrUrl" name="trackseerr_url"
+                       placeholder="http://trackseerr:5250">
+                <small>Base URL of the Trackseerr service</small>
+            </div>
+            <div class="form-group">
+                <label for="feedToken">Trackseerr API Key</label>
+                                <input type="password" id="feedToken" name="feed_token"
+                                       placeholder="Trackseerr API Key">
+                                <small>Found in Trackseerr Settings → General → API Key (leave blank to keep the saved token)</small>
+            </div>
+            <div class="form-group">
+                            <label for="trackseerrUsername">Trackseerr User Name</label>
+                            <input type="text" id="trackseerrUsername" name="trackseerr_username"
+                                   placeholder="Trackseerr username">
+                            <small>Username used to log in and list the Trackseerr library</small>
+                        </div>
+                        <div class="form-group">
+                            <label for="trackseerrPassword">Trackseerr Password</label>
+                            <input type="password" id="trackseerrPassword" name="trackseerr_password"
+                                   placeholder="Trackseerr Password">
+                            <small>Password for the Trackseerr account (leave blank to keep the saved password)</small>
+                        </div>
+                        <button type="button" class="btn btn-secondary" onclick="testTrackseerrConnection()">Test Connection</button>
+            <div id="trackseerrConnectionResult" class="message"></div>
+        </form>
+    </div>
+
+    <div class="card">
+        <h2>Lidarr Configuration</h2>
+        <form id="configForm">
+            <div class="form-group">
+                <label for="lidarrUrl">Lidarr URL</label>
+                <input type="text" id="lidarrUrl" name="lidarr_url" placeholder="http://localhost:8686" required>
+                <small>The URL where your Lidarr instance is running</small>
+            </div>
+
+            <div class="form-group">
+                <label for="lidarrApiKey">Lidarr API Key</label>
+                <input type="password" id="lidarrApiKey" name="lidarr_api_key" placeholder="Your Lidarr API Key" required>
+                <small>Found in Lidarr Settings → General → Security</small>
+            </div>
+
+            <button type="button" class="btn btn-secondary" onclick="testLidarrConnection()">Test Connection</button>
+            <div id="connectionResult" class="message"></div>
+        </form>
+    </div>
+</div>

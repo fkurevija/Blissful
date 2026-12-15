@@ -1,6 +1,6 @@
 ﻿"""
 Track Download Manager for Blissful
-Handles individual track downloads with Lidarr integration
+Handles individual track downloads with library integration
 """
 
 import inspect
@@ -13,17 +13,47 @@ try:
 except ImportError:  # pragma: no cover - supports direct module import
     import naming
 
+from extend.library_client import as_library_client
+
 logger = logging.getLogger(__name__)
 
 
 class TrackManager:
     """Manages track download operations"""
 
-    def __init__(self, config_manager, lidarr_client_class, download_manager, audio_converter):
+    def __init__(self, config_manager, client, download_manager, audio_converter):
         self.config_manager = config_manager
-        self.LidarrClient = lidarr_client_class
+        # LibraryClient facade (Lidarr or Trackseerr); built once, never per
+        # request. A bare LidarrClient/TrackseerrClient is wrapped for callers
+        # that still pass one.
+        self.client = as_library_client(
+            client, self._trackseerr_user_id()
+        )
         self.download_manager = download_manager
         self.audio_converter = audio_converter
+
+    def _trackseerr_user_id(self):
+        resolver = getattr(self.config_manager, 'resolve_trackseerr_user_id', None)
+        if callable(resolver):
+            return resolver()
+        return self.config_manager.get_setting('trackseerr_user_id') or None
+
+    def _backend(self) -> str:
+        return getattr(self.client, 'backend', 'lidarr')
+
+    def _has_library_target(self) -> bool:
+        """Whether the active backend can place files in a library.
+
+        Lidarr mode keeps the old behaviour of skipping organization/rescan
+        when Lidarr is not configured; Trackseerr mode always targets its
+        library.
+        """
+        if self.client is None:
+            return False
+        if self._backend() == 'trackseerr':
+            return True
+        config = self.config_manager.get_config()
+        return bool(config.get('lidarr_url') and config.get('lidarr_api_key'))
 
     @staticmethod
     def _is_enabled(config, key, default=True):
@@ -109,7 +139,7 @@ class TrackManager:
             artist: Artist name
             title: Track title
             album: Album name (optional)
-            album_id: Lidarr album ID for organization (optional)
+            album_id: Album ID for organization (optional)
             track_number: Track number for filename (default: 1)
             expected_duration: Expected track length in seconds
             disc_number: Disc number for tags and multi-disc naming
@@ -161,7 +191,7 @@ class TrackManager:
                     'expected_duration': expected_duration,
                 }
 
-            # Embed metadata before the file is moved into Lidarr's library.
+            # Embed metadata before the file is moved into the library.
             if self._is_enabled(config, 'embed_metadata'):
                 thumbnail = None
                 if self._is_enabled(config, 'embed_thumbnail'):
@@ -181,7 +211,7 @@ class TrackManager:
 
             # Organize file if album_id is provided
             final_path = converted_file
-            if album_id and config.get('lidarr_url') and config.get('lidarr_api_key'):
+            if album_id and self._has_library_target():
                 final_path = self._organize_track_file(
                     converted_file,
                     album_id,
@@ -193,9 +223,9 @@ class TrackManager:
                     year=year
                 )
 
-            # Trigger Lidarr rescan
+            # Trigger library rescan
             rescan_triggered = False
-            if album_id and config.get('lidarr_url') and config.get('lidarr_api_key'):
+            if album_id and self._has_library_target():
                 rescan_triggered = self._trigger_lidarr_rescan(album_id)
 
             return {
@@ -212,41 +242,36 @@ class TrackManager:
                 'success': False,
                 'error': str(e)
             }
-    
+
     def _organize_track_file(
         self, converted_file, album_id, title, album, track_number, output_format,
         disc_number=None, year=None
     ):
         """
-        Organize track file into Lidarr directory structure
-        
+        Organize track file into the library directory structure
+
         Args:
             converted_file: Path to converted audio file
-            album_id: Lidarr album ID
+            album_id: Album ID
             title: Track title
             album: Album name
             track_number: Track number
             output_format: Audio format extension
             disc_number: Disc number (used for multi-disc naming)
             year: Release year (used as a naming token fallback)
-            
+
         Returns:
             str: Final file path
         """
         try:
             config = self.config_manager.get_config()
-            
-            # Get album details from Lidarr
-            lidarr_client = self.LidarrClient(
-                url=config.get('lidarr_url'),
-                api_key=config.get('lidarr_api_key')
-            )
-            
-            album_data = lidarr_client.get_album(int(album_id))
+
+            # Get album details from the active library backend
+            album_data = self.client.get_album(int(album_id))
             if not album_data:
-                logger.warning(f"Album {album_id} not found in Lidarr, keeping file in downloads")
+                logger.warning(f"Album {album_id} not found in library, keeping file in downloads")
                 return converted_file
-            
+
             # Get artist path and album title
             artist_data = album_data.get('artist', {}) or {}
             artist_path = artist_data.get('path', '')
@@ -256,16 +281,16 @@ class TrackManager:
             if not artist_path:
                 logger.warning("No artist path found, keeping file in downloads")
                 return converted_file
-            
+
             # Normalize artist path to use forward slashes
             artist_path = artist_path.replace('\\', '/')
-            
+
             safe_album = self.download_manager._sanitize_filename(album_title)
             safe_title = self.download_manager._sanitize_filename(title)
 
             filename = None
             if self._is_enabled(config, 'use_lidarr_naming'):
-                naming_config = naming.get_naming_config(lidarr_client)
+                naming_config = naming.get_naming_config(self.client)
                 if naming_config:
                     fmt = naming.get_track_format(naming_config, disc_number or 1)
                     context = {
@@ -285,7 +310,7 @@ class TrackManager:
             if not filename:
                 track_num_str = str(track_number).zfill(2)
                 filename = f"{track_num_str} - {safe_title}.{output_format}"
-            
+
             # Get artist name for download directory (not library path).
             # Blissful moves completed downloads to Lidarr's watched download
             # directory (/downloads) so Lidarr can import them into the library.
@@ -304,7 +329,7 @@ class TrackManager:
             final_path = str(target)
             logger.info(f"Moved file to download directory: {final_path}")
 
-            # Also place a copy in the Music library path so Lidarr's rescan
+            # Also place a copy in the Music library path so the library rescan
             # can detect it. ManualImport is broken in Lidarr v3.1.6.5079
             # (NullReferenceException), so rescan_album is the reliable path.
             library_path = f"{artist_path}/{safe_album}/{filename}"
@@ -314,38 +339,31 @@ class TrackManager:
             logger.info(f"Copied file to library path: {library_path}")
 
             return final_path
-            
+
         except Exception as e:
-            logger.warning(f"Failed to organize file to Lidarr path: {e}", exc_info=True)
+            logger.warning(f"Failed to organize file to library path: {e}", exc_info=True)
             return converted_file
-    
+
     def _trigger_lidarr_rescan(self, album_id):
         """
-        Trigger Lidarr to rescan an album
-        
+        Trigger the library to rescan an album
+
         Args:
-            album_id: Lidarr album ID
-            
+            album_id: Album ID
+
         Returns:
             bool: True if rescan triggered successfully
         """
         try:
-            config = self.config_manager.get_config()
-            
-            lidarr_client = self.LidarrClient(
-                url=config.get('lidarr_url'),
-                api_key=config.get('lidarr_api_key')
-            )
-            
-            rescan_triggered = lidarr_client.rescan_album(int(album_id))
-            
+            rescan_triggered = self.client.rescan_album(int(album_id))
+
             if rescan_triggered:
-                logger.info(f"✅ Triggered Lidarr rescan for album {album_id}")
+                logger.info(f"✅ Triggered library rescan for album {album_id}")
             else:
-                logger.warning(f"⚠️ Failed to trigger Lidarr rescan for album {album_id}")
-            
+                logger.warning(f"⚠️ Failed to trigger library rescan for album {album_id}")
+
             return rescan_triggered
-            
+
         except Exception as e:
-            logger.warning(f"Failed to trigger Lidarr rescan: {e}")
+            logger.warning(f"Failed to trigger library rescan: {e}")
             return False

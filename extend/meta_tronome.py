@@ -52,14 +52,38 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
+_CONFIGURED_ALLOWED_HOSTS: set = set()
+_CONFIGURED_URLS: list[str] = []
+
+
+def configure_allowed_hosts(allowed_hosts_config, urls):
+    """Register the persisted meta-tronome allowlist from saved config.
+
+    Merges the config-supplied allowlist with the env-based one so
+    :func:`_destination_error` and :func:`allowed_hosts` see both.
+    """
+    global _CONFIGURED_ALLOWED_HOSTS, _CONFIGURED_URLS
+    hosts = set()
+    if allowed_hosts_config:
+        raw = str(allowed_hosts_config)
+        hosts = {
+            part.strip().lower().rstrip(".")
+            for part in raw.split(",")
+            if part.strip()
+        }
+    _CONFIGURED_ALLOWED_HOSTS = hosts
+    _CONFIGURED_URLS = [u.strip().rstrip("/") for u in urls if u.strip()]
+
+
 def _allowed_hosts() -> set:
-    """Hosts/IPs explicitly allowed by META_TRONOME_ALLOWED_HOSTS."""
+    """Hosts/IPs explicitly allowed by META_TRONOME_ALLOWED_HOSTS or saved config."""
     raw = os.environ.get(_ALLOWED_HOSTS_ENV, "")
-    return {
+    env_hosts = {
         part.strip().lower().rstrip(".")
         for part in raw.split(",")
         if part.strip()
     }
+    return env_hosts | _CONFIGURED_ALLOWED_HOSTS
 
 
 def allowed_hosts() -> set:

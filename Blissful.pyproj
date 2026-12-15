@@ -80,7 +80,7 @@
     <Content Include="templates\request.html" />
     <Content Include="templates\tabs\documentation_tab.html" />
     <Content Include="templates\tabs\download_tab.html" />
-    <Content Include="templates\tabs\lidarr_tab.html" />
+    <Content Include="templates\tabs\library-manager_tab.html" />
     <Content Include="templates\tabs\path_tab.html" />
     <Content Include="templates\tabs\request_tab.html" />
     <Content Include="templates\tabs\sources_tab.html" />

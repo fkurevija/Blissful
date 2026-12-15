@@ -5,7 +5,7 @@ import tempfile
 from extend.allowed_roots import DEFAULT_ALLOWED_TARGET_ROOTS, parse_allowed_roots
 from extend.config_schema import normalize_config
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Optional, Union
 
 from extend.state_guard import StateGuard
 from extend.cookie_crypto import CookieBox, PREFIX
@@ -32,6 +32,9 @@ class ConfigManager:
         # Keys whose runtime value comes from the environment and must never
         # be written back to config.json.
         self._env_keys: set = set()
+        # Keys explicitly present in config.json. Used to prefer a persisted
+        # setting over an environment fallback (config first, env fallback).
+        self._file_keys: set = set()
         # A corrupt config file is quarantined before it is ever overwritten;
         # writes stay blocked until acknowledge() is called.
         self._state_guard = StateGuard()
@@ -52,6 +55,10 @@ class ConfigManager:
                 config, _quarantined = self._state_guard.load(
                     self.config_file, defaults)
                 logger.info("Configuration loaded successfully")
+                # Remember what the operator actually persisted so a deployment
+                # env var can fill in keys that were never saved, but can never
+                # override a value that is in config.json.
+                self._file_keys = set(config.keys()) if isinstance(config, dict) else set()
                 # Merge defaults so upgrades always see newly introduced keys.
                 merged = defaults.copy()
                 merged.update(config if isinstance(config, dict) else {})
@@ -59,9 +66,11 @@ class ConfigManager:
             else:
                 # Return default configuration
                 logger.info("No config file found, using defaults")
+                self._file_keys = set()
                 return normalize_config(self._apply_env_overrides(defaults), defaults)[0]
         except Exception as e:
             logger.error(f"Error loading configuration: {e}")
+            self._file_keys = set()
             return normalize_config(self._apply_env_overrides(self._get_default_config()),
                                 self._get_default_config())[0]
 
@@ -74,6 +83,8 @@ class ConfigManager:
         env_map = {
             'BLISSFUL_AUTH_TOKEN': 'auth_token',
             'LIDARR_URL': 'lidarr_url',
+            'TRACKSEERR_URL': 'trackseerr_url',
+            'FEED_TOKEN': 'feed_token',
             'BLISSFUL_ALLOWED_TARGET_ROOTS': 'allowed_target_roots',
             'LIDARR_API_KEY': 'lidarr_api_key',
             'WANTED_SEARCH_ENABLED': 'wanted_search_enabled',
@@ -143,7 +154,16 @@ class ConfigManager:
         """
         return {
             'lidarr_url': '',
+            'trackseerr_url': 'http://trackseerr:5250',
+            'feed_token': '',
             'lidarr_api_key': '',
+            # Library backend used by RequestManager/TrackManager. Persisted so
+            # the UI switch survives restarts; BLISSFUL_REQUEST_BACKEND is only
+            # a fallback when the key was never saved.
+            'library_manager': 'lidarr',
+            'trackseerr_user_id': 0,
+            'trackseerr_username': '',
+            'trackseerr_password': '',
             'ca_bundle': '',
             'output_format': 'mp3',
             'quality': '320k',
@@ -192,6 +212,7 @@ class ConfigManager:
             'meta_tronome_enabled': False,
             'meta_tronome_url': '',
             'meta_tronome_urls': '',
+            'meta_tronome_allowed_hosts': '',
             # Optional API token. Off by default; enable when exposing Blissful
             # beyond a trusted LAN/VPN. BLISSFUL_AUTH_TOKEN env wins.
             'auth_token': '',
@@ -363,20 +384,45 @@ class ConfigManager:
         """Write config atomically, encrypting cookies when requested."""
         data = self._config_bytes(config,
                                  encrypt_cookies=encrypt_cookies)
+        fd, tmp_path = None, None
         # config.json contains API keys, tokens and YouTube cookies. Write
         # atomically and owner-only so a partial write cannot replace a
         # good config and the file cannot be world-readable.
-        fd, tmp_path = tempfile.mkstemp(
-            prefix=self.config_file.name + ".", suffix=".tmp",
-            dir=str(self.config_file.parent)
-        )
+        # The config parent (/app) is often read-only when config.json is
+        # bind-mounted into a container; try writable sibling directories
+        # before giving up so os.replace stays on one filesystem.
+        candidate_dirs = [
+            str(self.config_file.parent),
+            str(self.config_file.parent / 'downloads'),
+        ]
+        for candidate in candidate_dirs:
+            try:
+                fd, tmp_path = tempfile.mkstemp(
+                    prefix=self.config_file.name + '.', suffix='.tmp',
+                    dir=candidate)
+                break
+            except OSError:
+                fd, tmp_path = None, None
+                continue
+        if fd is None:
+            raise OSError(
+                f'Cannot create temp config file next to {self.config_file}')
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
             os.chmod(tmp_path, 0o600)
-            os.replace(tmp_path, self.config_file)
+            try:
+                os.replace(tmp_path, self.config_file)
+            except OSError:
+                # Cross-device link (config.json bind-mounted on a different
+                # mount than the temp dir): write config.json directly.
+                with open(self.config_file, "wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(self.config_file, 0o600)
             tmp_path = None
         finally:
             if tmp_path is not None:
@@ -504,6 +550,9 @@ class ConfigManager:
 
             # Update in-memory config (env values stay authoritative).
             self.config = validated_config
+            # The file now contains every key in validated_config (minus
+            # environment-only secrets), so those become persisted values.
+            self._file_keys = set(validated_config.keys()) - self._env_keys
 
             logger.info("Configuration saved successfully")
             return True
@@ -542,6 +591,47 @@ class ConfigManager:
             else:
                 # Update with new value (even if empty string)
                 validated['lidarr_api_key'] = str(config['lidarr_api_key'])
+
+        # Library backend switch. Unknown values are rejected so a typo can
+        # never silently redirect requests to the wrong backend.
+        if 'library_manager' in config:
+            manager = str(config['library_manager']).strip().lower()
+            if manager in ('lidarr', 'trackseerr'):
+                validated['library_manager'] = manager
+
+        if 'trackseerr_user_id' in config:
+            raw = config['trackseerr_user_id']
+            if isinstance(raw, bool):
+                user_id = 0
+            elif isinstance(raw, int):
+                user_id = raw
+            else:
+                text = str(raw).strip()
+                if not text:
+                    user_id = 0
+                else:
+                    try:
+                        user_id = int(text)
+                    except ValueError:
+                        # Trackseerr IDs can be alphanumeric (e.g. local admin).
+                        user_id = text
+            if isinstance(user_id, int) and user_id >= 0:
+                validated['trackseerr_user_id'] = user_id
+            elif isinstance(user_id, str) and user_id:
+                validated['trackseerr_user_id'] = user_id
+
+        if 'trackseerr_username' in config:
+            validated['trackseerr_username'] = str(config['trackseerr_username']).strip()
+        if 'trackseerr_password' in config:
+            # Passwords may legitimately contain leading/trailing whitespace;
+            # preserve them exactly rather than trimming.
+            value = config['trackseerr_password']
+            if value not in ('***KEEP_EXISTING***', '***MASKED***'):
+                validated['trackseerr_password'] = str(value)
+        if 'feed_token' in config:
+            value = config['feed_token']
+            if value not in ('***KEEP_EXISTING***', '***MASKED***'):
+                validated['feed_token'] = str(value)
         
         if 'allowed_target_roots' in config:
             try:
@@ -658,16 +748,21 @@ class ConfigManager:
         # Metadata provider, API token and yt-dlp runtime settings.
         for key in ('spotify_metadata_enabled', 'discogs_metadata_enabled',
                     'acoustid_verify_enabled', 'musicbrainz_metadata_enabled',
-                    'enable_pot_provider',
-                    'validate_duration', 'use_lidarr_naming', 'enable_jobs',
-                    'auto_retry_failed', 'wanted_search_enabled',
+                    'enable_pot_provider', 'validate_duration', 'use_lidarr_naming',
+                    'enable_jobs', 'auto_retry_failed', 'wanted_search_enabled',
                     'stale_cleanup_enabled', 'prefer_blissful_for_stale',
                     'stale_cleanup_remove_from_client',
-                    'prefer_blissful_for_wanted'):
+                    'prefer_blissful_for_wanted', 'meta_tronome_enabled'):
             if key in config:
                 validated[key] = bool(config[key])
+        if 'meta_tronome_url' in config:
+            validated['meta_tronome_url'] = str(config['meta_tronome_url']).rstrip('/')
+        if 'meta_tronome_urls' in config:
+            validated['meta_tronome_urls'] = str(config['meta_tronome_urls']).strip()
+        if 'trackseerr_url' in config:
+            validated['trackseerr_url'] = str(config['trackseerr_url']).rstrip('/')
         for key in ('spotify_client_id', 'spotify_client_secret', 'auth_token',
-                    'youtube_cookies',
+                    'youtube_cookies', 'feed_token', 'meta_tronome_allowed_hosts',
                     'discogs_token', 'discogs_consumer_key',
                     'discogs_consumer_secret', 'acoustid_api_key',
                     'acoustid_user_key', 'youtube_cookies'):
@@ -799,3 +894,46 @@ class ConfigManager:
             Setting value
         """
         return self.config.get(key, default)
+
+    def resolve_library_manager(self) -> str:
+        """Return the active library backend.
+
+        A value persisted in config.json wins. ``BLISSFUL_REQUEST_BACKEND`` is
+        only a fallback for deployments that have not saved the switch, so an
+        environment override can never silently redirect a deployment that has
+        already chosen a backend in the UI.
+        """
+        if 'library_manager' in self._file_keys:
+            value = str(self.config.get('library_manager') or '').strip().lower()
+            if value in ('lidarr', 'trackseerr'):
+                return value
+        env_value = (os.environ.get('BLISSFUL_REQUEST_BACKEND') or '').strip().lower()
+        if env_value in ('lidarr', 'trackseerr'):
+            return env_value
+        return 'lidarr'
+
+    def resolve_trackseerr_user_id(self) -> Optional[Union[int, str]]:
+        """Return the Trackseerr user ID to send with requests.
+
+        The persisted value wins when present; ``BLISSFUL_TRACKSEERR_USER_ID``
+        fills in when the setting was never saved (or is zero/unset). Trackseerr
+        IDs may be numeric or alphanumeric (local admin accounts), so strings
+        are preserved instead of being coerced to int.
+        """
+        if 'trackseerr_user_id' in self._file_keys:
+            raw = self.config.get('trackseerr_user_id')
+            if isinstance(raw, str) and raw.strip() and raw.strip() != '0':
+                return raw.strip()
+            try:
+                user_id = int(str(raw)) if raw is not None else 0
+            except (TypeError, ValueError):
+                user_id = 0
+            if user_id > 0:
+                return user_id
+        env_value = (os.environ.get('BLISSFUL_TRACKSEERR_USER_ID') or '').strip()
+        if env_value:
+            try:
+                return int(env_value)
+            except ValueError:
+                return env_value
+        return None

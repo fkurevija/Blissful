@@ -13,6 +13,11 @@ from .auth import (is_enabled, login_with_token, logout_session,
 from .login_throttle import LoginThrottle, RedisLoginThrottle
 from . import meta_tronome
 from .youtube_login import YouTubeLoginService
+from .trackseerr_client import (
+    create_lidarr_client,
+    create_request_client,
+    create_trackseerr_client,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,28 +48,63 @@ def _build_login_throttle(config_file):
     )
 
 
-def register_routes(app, config_manager, lidarr_client, download_manager, 
-                    audio_converter, source_manager, auth_manager, 
-                    request_manager, album_manager, track_manager, 
-                    sources_api, system_utils, job_manager=None,
-                    wanted_search=None):
+def _configure_meta_tronome(cfg):
+    """Register the persisted meta-tronome URLs/extra allowlist."""
+    urls = [cfg.get('meta_tronome_url') or '']
+    raw = str(cfg.get('meta_tronome_urls') or '')
+    urls.extend(u.strip().rstrip('/') for u in raw.split(',') if u.strip())
+    meta_tronome.configure_allowed_hosts(
+        cfg.get('meta_tronome_allowed_hosts'), urls)
+
+
+def _normalize_root_folders(paths):
+    """Normalize Lidarr/Trackseerr root-folder payloads to mapping rows."""
+    if isinstance(paths, dict):
+        paths = paths.get('root_folders') or paths.get('data') or []
+    normalized = []
+    for folder in paths or []:
+        if isinstance(folder, str):
+            source = folder
+            suggested = folder
+        elif isinstance(folder, dict):
+            source = (folder.get('lidarr_path') or folder.get('path')
+                      or folder.get('root_path') or folder.get('nativeFolderPath'))
+            suggested = folder.get('suggested_local_path') or source
+        else:
+            continue
+        if not source:
+            continue
+        normalized.append({
+            'lidarr_path': str(source),
+            'suggested_local_path': str(suggested or source),
+        })
+    return normalized
+
+
+def register_routes(app, config_manager, request_client=None, download_manager=None,
+                    audio_converter=None, source_manager=None, auth_manager=None,
+                    request_manager=None, album_manager=None, track_manager=None,
+                    sources_api=None, system_utils=None, job_manager=None,
+                    wanted_search=None, lidarr_client=None):
     """
     Register all API routes with the Flask app
     
     Args:
         app: Flask application instance
         config_manager: Configuration manager
-        lidarr_client: Lidarr client class
+        request_client: Request client (LidarrClient or TrackseerrClient)
         download_manager: Download manager
         audio_converter: Audio converter
         source_manager: Source manager
         auth_manager: Authentication manager
         request_manager: Request manager
-        album_manager: Album manager
+        album_manager: Album download manager
         track_manager: Track download manager
         sources_api: Sources API manager
         system_utils: System utilities
     """
+    if request_client is None:
+        request_client = lidarr_client
     
     youtube_login = YouTubeLoginService()
     config_file = getattr(config_manager, "config_file", None)
@@ -141,15 +181,28 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             health.update(system_utils.check_runtime_health())
         except Exception as exc:
             logger.warning("Runtime health check failed: %s", exc)
+        health['trackseerr_reachable'] = False
         health['lidarr_reachable'] = False
         try:
             config = config_manager.get_config()
+            # Check Trackseerr if configured. The primary auth path is
+            # username/password (no feed token), so probe that path too by
+            # logging in to establish the session the status endpoint needs.
+            if config.get('trackseerr_url') and (
+                    config.get('feed_token')
+                    or (config.get('trackseerr_username') and config.get('trackseerr_password'))):
+                probe = create_trackseerr_client(config_manager=config_manager)
+                if probe.feed_token:
+                    reachable = probe.test_connection().get('success')
+                else:
+                    reachable = probe.login().get('success')
+                health['trackseerr_reachable'] = bool(reachable)
+            # Also check Lidarr if configured (for backwards compatibility)
             if config.get('lidarr_url') and config.get('lidarr_api_key'):
-                probe = lidarr_client(url=config['lidarr_url'],
-                                      api_key=config['lidarr_api_key'])
+                probe = create_lidarr_client(config_manager=config_manager)
                 health['lidarr_reachable'] = bool(probe.test_connection().get('success'))
         except Exception as exc:
-            logger.debug("Lidarr health probe failed: %s", exc)
+            logger.debug("Trackseerr/Lidarr health probe failed: %s", exc)
         return jsonify(health)
 
     @app.route('/api/auth/status', methods=['GET'])
@@ -228,7 +281,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         if 'emby_api_key' in safe_config and safe_config['emby_api_key']:
             safe_config['emby_api_key'] = '***MASKED***'
         for secret_key in ('auth_token', 'spotify_client_secret', 'discogs_token',
-                           'youtube_cookies',
+                           'youtube_cookies', 'feed_token', 'trackseerr_password',
                            'discogs_consumer_key', 'discogs_consumer_secret',
                            'acoustid_api_key', 'acoustid_user_key'):
             if safe_config.get(secret_key):
@@ -248,6 +301,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
                 return jsonify({'success': False, 'error': validation_error}), 400
             merged = config_manager.get_config()
             merged.update(data)
+            _configure_meta_tronome(merged)
             valid, error = meta_tronome.validate(
                 merged.get('meta_tronome_enabled'), merged.get('meta_tronome_url'))
             if not valid:
@@ -747,7 +801,7 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
             api_key = saved.get('lidarr_api_key', '')
         if not url or not api_key:
             return None, 'Lidarr URL and API key are required'
-        return lidarr_client(url=url, api_key=api_key), None
+        return create_lidarr_client(url=url, api_key=api_key), None
 
     @app.route('/api/test-lidarr', methods=['POST'])
     def test_lidarr_connection():
@@ -763,12 +817,77 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         except Exception:
             logger.exception("Error testing Lidarr connection")
             return jsonify({'success': False, 'error': 'Unable to test Lidarr connection'}), 500
-    
+    @app.route('/api/test-trackseerr', methods=['POST'])
+    def test_trackseerr_connection():
+        """Test Trackseerr by logging in and persist the returned user ID."""
+        try:
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            saved = config_manager.get_config()
+            url = data.get('trackseerr_url') or saved.get('trackseerr_url', '')
+            username = data.get('trackseerr_username') or saved.get('trackseerr_username', '')
+            raw_password = data.get('trackseerr_password')
+            password_supplied = bool(raw_password) and raw_password not in (
+                '***MASKED***', '***KEEP_EXISTING***', '***')
+            if not url:
+                return jsonify({'success': False, 'error': 'Trackseerr URL is required'}), 400
+            if password_supplied:
+                password = raw_password
+            elif url.rstrip('/') == saved.get('trackseerr_url', '').rstrip('/'):
+                # Same instance as the saved config: reuse the saved password.
+                password = saved.get('trackseerr_password', '')
+            else:
+                # The request targets a different Trackseerr instance than the
+                # saved config. Never send the saved password to an arbitrary
+                # URL; the caller must supply a password for this instance.
+                return jsonify({'success': False,
+                                'error': ('Password is required when testing a Trackseerr '
+                                          'URL different from the saved configuration.')}), 400
+            if not username or not password:
+                return jsonify({'success': False,
+                                'error': 'Trackseerr username and password are required'}), 400
+
+            client = create_trackseerr_client(
+                url=url, feed_token='', username=username, password=password,
+                config_manager=config_manager)
+            login = client.login()
+            if not login.get('success'):
+                return jsonify(login), 400
+
+            user = login.get('user') or {}
+            user_id = user.get('id')
+            save = {
+                'trackseerr_url': url,
+                'trackseerr_username': username,
+            }
+            if password_supplied:
+                save['trackseerr_password'] = password
+            if user_id not in (None, '', 0):
+                save['trackseerr_user_id'] = user_id
+            if not config_manager.save_config(save):
+                return jsonify({'success': False,
+                                'error': 'Logged in, but could not save the Trackseerr user ID'}), 500
+
+            status = client.test_connection()
+            if not status.get('success'):
+                return jsonify(status), 400
+
+            message = login.get('message') or 'Logged in'
+            if user_id not in (None, '', 0):
+                message = f"{message} (user ID {user_id})"
+            return jsonify({'success': True, 'message': message,
+                            'user': user, 'user_id': user_id})
+        except Exception:
+            logger.exception("Error testing Trackseerr connection")
+            return jsonify({'success': False, 'error': 'Unable to test Trackseerr connection'}), 500
+
     @app.route('/api/test-meta-tronome', methods=['POST'])
     def test_meta_tronome():
         """Test a meta-tronome proxy URL without persisting it."""
         # Without auth, only an explicit allowlist may use this SSRF-facing
         # endpoint; otherwise any LAN client could probe internal services.
+        _configure_meta_tronome(config_manager.get_config())
         if not is_enabled(config_manager) and not meta_tronome.allowed_hosts():
             return jsonify({
                 'success': False,
@@ -820,7 +939,85 @@ def register_routes(app, config_manager, lidarr_client, download_manager,
         except Exception:
             logger.exception("Error getting Lidarr paths")
             return jsonify({'success': False, 'error': 'Unable to get Lidarr paths'}), 500
-    
+
+    @app.route('/api/library-paths', methods=['POST'])
+    def get_library_paths():
+        """Get root folders from the configured library manager for path mapping."""
+        try:
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            saved = config_manager.get_config()
+            manager = str(saved.get('library_manager') or 'lidarr').strip().lower()
+            if manager == 'trackseerr':
+                url = str(saved.get('trackseerr_url') or '').strip()
+                username = str(saved.get('trackseerr_username') or '').strip()
+                password = str(saved.get('trackseerr_password') or '')
+                if not url:
+                    return jsonify({'success': False, 'error': 'Trackseerr URL is required'}), 400
+                if not username or not password:
+                    return jsonify({'success': False,
+                                    'error': 'Trackseerr username and password are required'}), 400
+                client = create_trackseerr_client(
+                    url=url, feed_token='', username=username, password=password,
+                    config_manager=config_manager)
+                login = client.login()
+                if not login.get('success'):
+                    return jsonify(login), 400
+                user = login.get('user') or {}
+                user_id = user.get('id')
+                if user_id not in (None, '', 0):
+                    config_manager.save_config({'trackseerr_user_id': user_id})
+                label = 'Trackseerr'
+            else:
+                url = str(saved.get('lidarr_url') or '').strip()
+                api_key = str(saved.get('lidarr_api_key') or '').strip()
+                if not url or not api_key:
+                    return jsonify({'success': False, 'error': 'Lidarr URL and API key are required'}), 400
+                client = create_lidarr_client(url=url, api_key=api_key)
+                label = 'Lidarr'
+            status = client.test_connection()
+            if not status.get('success'):
+                return jsonify(status), 400
+            try:
+                paths = _normalize_root_folders(client.get_root_folders())
+            except Exception:
+                # Trackseerr may not expose a root-folder endpoint; fall back
+                # to the paths of the albums in its library.
+                logger.info("Library manager root-folder endpoint unavailable; using library items")
+                paths = []
+            if not paths and manager == 'trackseerr':
+                try:
+                    if hasattr(client, 'get_library_albums_paginated'):
+                        albums = client.get_library_albums_paginated() or []
+                    else:
+                        albums = client.get_library_albums() or []
+                    if isinstance(albums, dict):
+                        albums = (albums.get('albums') or albums.get('data')
+                                  or albums.get('items') or [])
+                    rows = []
+                    for album in albums or []:
+                        if isinstance(album, str):
+                            source = album
+                        elif isinstance(album, dict):
+                            source = (album.get('path') or album.get('album_path')
+                                      or album.get('directory') or album.get('albumPath'))
+                        else:
+                            continue
+                        if source:
+                            rows.append({'lidarr_path': str(source),
+                                         'suggested_local_path': str(source)})
+                    paths = rows
+                except Exception:
+                    logger.info("Could not read library albums for path mapping")
+                    paths = []
+            if paths:
+                return jsonify({'success': True, 'paths': paths, 'library_manager': manager})
+            return jsonify({'success': False, 'error': f'No root folders/paths found in {label}'})
+        except Exception:
+            logger.exception("Error getting library paths")
+            return jsonify({'success': False, 'error': 'Unable to get library paths'}), 500
+
     # ==================== WANTED SEARCH / STALE CLEANUP ====================
 
     @app.route('/api/wanted', methods=['GET'])

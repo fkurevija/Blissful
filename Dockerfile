@@ -51,7 +51,8 @@ COPY docs/ ./docs/
 COPY scripts/ ./scripts/
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY yt-dlp.conf /app/downloads/yt-dlp.conf
-RUN chmod 0755 /usr/local/bin/entrypoint.sh /app/scripts/setup-ytdlp-runtime.sh
+RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh /app/scripts/setup-ytdlp-runtime.sh \
+    && chmod 0755 /usr/local/bin/entrypoint.sh /app/scripts/setup-ytdlp-runtime.sh
 
 # Unprivileged runtime user. PUID/PGID can be overridden at *runtime* by the
 # entrypoint; these build args only set the image defaults.

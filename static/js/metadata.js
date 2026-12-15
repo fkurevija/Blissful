@@ -169,10 +169,12 @@ function loadMetadataProviders(config) {
         container.appendChild(createMetadataItem(provider, index, config)));
 
     const proxyEnabledEl = document.getElementById('metaTronomeEnabled');
-    if (proxyEnabledEl) proxyEnabledEl.checked = !!config.meta_tronome_enabled;
-    const proxyUrlEl = document.getElementById('metaTronomeUrl');
-    if (proxyUrlEl) proxyUrlEl.value = config.meta_tronome_url || '';
-}
+        if (proxyEnabledEl) proxyEnabledEl.checked = !!config.meta_tronome_enabled;
+        const proxyUrlEl = document.getElementById('metaTronomeUrl');
+        if (proxyUrlEl) proxyUrlEl.value = config.meta_tronome_url || '';
+        const proxyAllowedEl = document.getElementById('metaTronomeAllowedHosts');
+        if (proxyAllowedEl) proxyAllowedEl.value = config.meta_tronome_allowed_hosts || '';
+    }
 
 function handleMetadataDragStart(e) {
     metadataDraggedItem = this;
@@ -241,11 +243,13 @@ function getMetadataProviderState() {
     });
 
     const proxyEnabledEl = document.getElementById('metaTronomeEnabled');
-    const proxyUrlEl = document.getElementById('metaTronomeUrl');
-    state.meta_tronome_enabled = !!(proxyEnabledEl && proxyEnabledEl.checked);
-    state.meta_tronome_url = (proxyUrlEl ? proxyUrlEl.value : '').trim();
-    return state;
-}
+        const proxyUrlEl = document.getElementById('metaTronomeUrl');
+        state.meta_tronome_enabled = !!(proxyEnabledEl && proxyEnabledEl.checked);
+        state.meta_tronome_url = (proxyUrlEl ? proxyUrlEl.value : '').trim();
+        const proxyAllowedEl = document.getElementById('metaTronomeAllowedHosts');
+        state.meta_tronome_allowed_hosts = (proxyAllowedEl ? proxyAllowedEl.value : '').trim();
+        return state;
+    }
 
 window.Blissful.register({
     loadMetadataProviders: loadMetadataProviders,
