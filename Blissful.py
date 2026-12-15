@@ -29,8 +29,6 @@ from extend.sources_api import SourcesAPI
 from extend.system_utils import SystemUtils
 from extend.spotify_client import SpotifyClient
 from extend.discogs_client import DiscogsClient
-from extend.spotify_client import SpotifyClient
-from extend.discogs_client import DiscogsClient
 from extend.acoustid_client import AcoustIDClient
 from extend.musicbrainz_client import MusicBrainzClient
 from extend.auth import install_auth, is_enabled, get_token, MIN_AUTH_TOKEN_LENGTH

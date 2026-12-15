@@ -322,11 +322,6 @@ class TrackseerClient:
     def get_root_folders(self) -> List[Dict]:
         return self._get("/api/root-folders")
 
-    # Sync webhook endpoint for Lidarr mode
-    def sync_webhook(self, payload: Dict) -> Dict:
-        """Handle Lidarr webhook sync (download/upgrade events)"""
-        return self._post_sync("/api/sync/webhook", payload)
-
 
 def _config_dict(config_manager) -> Dict[str, Any]:
     """Read the effective config, or an empty mapping when unavailable."""
