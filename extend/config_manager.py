@@ -83,8 +83,6 @@ class ConfigManager:
         env_map = {
             'BLISSFUL_AUTH_TOKEN': 'auth_token',
             'LIDARR_URL': 'lidarr_url',
-            'TRACKSEERR_URL': 'trackseerr_url',
-            'FEED_TOKEN': 'feed_token',
             'BLISSFUL_ALLOWED_TARGET_ROOTS': 'allowed_target_roots',
             'LIDARR_API_KEY': 'lidarr_api_key',
             'WANTED_SEARCH_ENABLED': 'wanted_search_enabled',
@@ -154,16 +152,11 @@ class ConfigManager:
         """
         return {
             'lidarr_url': '',
-            'trackseerr_url': 'http://trackseerr:5250',
-            'feed_token': '',
             'lidarr_api_key': '',
-            # Library backend used by RequestManager/TrackManager. Persisted so
-            # the UI switch survives restarts; BLISSFUL_REQUEST_BACKEND is only
-            # a fallback when the key was never saved.
+            # Library backend. Blissful is Lidarr-only; the key is kept so
+            # persisted configs that saved it still load, but it always
+            # resolves to 'lidarr'.
             'library_manager': 'lidarr',
-            'trackseerr_user_id': 0,
-            'trackseerr_username': '',
-            'trackseerr_password': '',
             'ca_bundle': '',
             'output_format': 'mp3',
             'quality': '320k',
@@ -279,7 +272,7 @@ class ConfigManager:
             return 'Configuration body must be a JSON object'
         # Reject keys the save path would silently drop: _validate_config
         # copies only known settings, so a brand-new unknown key (e.g. a
-        # misspelling of 'trackseerr_username') would otherwise return 200
+        # misspelling of 'lidarr_api_key') would otherwise return 200
         # without ever reaching config.json. Keys already known to this
         # instance (defaults, config.json, or env) still pass, so an existing
         # config.json and a GET->POST round-trip keep working.
@@ -602,47 +595,6 @@ class ConfigManager:
                 # Update with new value (even if empty string)
                 validated['lidarr_api_key'] = str(config['lidarr_api_key'])
 
-        # Library backend switch. Unknown values are rejected so a typo can
-        # never silently redirect requests to the wrong backend.
-        if 'library_manager' in config:
-            manager = str(config['library_manager']).strip().lower()
-            if manager in ('lidarr', 'trackseerr'):
-                validated['library_manager'] = manager
-
-        if 'trackseerr_user_id' in config:
-            raw = config['trackseerr_user_id']
-            if isinstance(raw, bool):
-                user_id = 0
-            elif isinstance(raw, int):
-                user_id = raw
-            else:
-                text = str(raw).strip()
-                if not text:
-                    user_id = 0
-                else:
-                    try:
-                        user_id = int(text)
-                    except ValueError:
-                        # Trackseerr IDs can be alphanumeric (e.g. local admin).
-                        user_id = text
-            if isinstance(user_id, int) and user_id >= 0:
-                validated['trackseerr_user_id'] = user_id
-            elif isinstance(user_id, str) and user_id:
-                validated['trackseerr_user_id'] = user_id
-
-        if 'trackseerr_username' in config:
-            validated['trackseerr_username'] = str(config['trackseerr_username']).strip()
-        if 'trackseerr_password' in config:
-            # Passwords may legitimately contain leading/trailing whitespace;
-            # preserve them exactly rather than trimming.
-            value = config['trackseerr_password']
-            if value not in ('***KEEP_EXISTING***', '***MASKED***'):
-                validated['trackseerr_password'] = str(value)
-        if 'feed_token' in config:
-            value = config['feed_token']
-            if value not in ('***KEEP_EXISTING***', '***MASKED***'):
-                validated['feed_token'] = str(value)
-        
         if 'allowed_target_roots' in config:
             try:
                 validated['allowed_target_roots'] = parse_allowed_roots(
@@ -769,8 +721,6 @@ class ConfigManager:
             validated['meta_tronome_url'] = str(config['meta_tronome_url']).rstrip('/')
         if 'meta_tronome_urls' in config:
             validated['meta_tronome_urls'] = str(config['meta_tronome_urls']).strip()
-        if 'trackseerr_url' in config:
-            validated['trackseerr_url'] = str(config['trackseerr_url']).rstrip('/')
         for key in ('spotify_client_id', 'spotify_client_secret', 'auth_token',
                     'youtube_cookies', 'feed_token', 'meta_tronome_allowed_hosts',
                     'discogs_token', 'discogs_consumer_key',
@@ -908,43 +858,8 @@ class ConfigManager:
     def resolve_library_manager(self) -> str:
         """Return the active library backend.
 
-        A value persisted in config.json wins. ``BLISSFUL_REQUEST_BACKEND`` is
-        only a fallback for deployments that have not saved the switch, so an
-        environment override can never silently redirect a deployment that has
-        already chosen a backend in the UI. Values outside the known backends
-        (e.g. typos) are treated as unset and fall through to the default.
+        Blissful is Lidarr-only: the persisted ``library_manager`` switch and
+        the ``BLISSFUL_REQUEST_BACKEND`` fallback existed for the removed
+        Trackseerr backend, so this always resolves to ``lidarr``.
         """
-        if 'library_manager' in self._file_keys:
-            value = str(self.config.get('library_manager') or '').strip().lower()
-            if value in ('lidarr', 'trackseerr'):
-                return value
-        env_value = (os.environ.get('BLISSFUL_REQUEST_BACKEND') or '').strip().lower()
-        if env_value in ('lidarr', 'trackseerr'):
-            return env_value
         return 'lidarr'
-
-    def resolve_trackseerr_user_id(self) -> Optional[Union[int, str]]:
-        """Return the Trackseerr user ID to send with requests.
-
-        The persisted value wins when present; ``BLISSFUL_TRACKSEERR_USER_ID``
-        fills in when the setting was never saved (or is zero/unset). Trackseerr
-        IDs may be numeric or alphanumeric (local admin accounts), so strings
-        are preserved instead of being coerced to int.
-        """
-        if 'trackseerr_user_id' in self._file_keys:
-            raw = self.config.get('trackseerr_user_id')
-            if isinstance(raw, str) and raw.strip() and raw.strip() != '0':
-                return raw.strip()
-            try:
-                user_id = int(str(raw)) if raw is not None else 0
-            except (TypeError, ValueError):
-                user_id = 0
-            if user_id > 0:
-                return user_id
-        env_value = (os.environ.get('BLISSFUL_TRACKSEERR_USER_ID') or '').strip()
-        if env_value:
-            try:
-                return int(env_value)
-            except ValueError:
-                return env_value
-        return None

@@ -23,35 +23,22 @@ class TrackManager:
 
     def __init__(self, config_manager, client, download_manager, audio_converter):
         self.config_manager = config_manager
-        # LibraryClient facade (Lidarr or Trackseerr); built once, never per
-        # request. A bare LidarrClient/TrackseerrClient is wrapped for callers
-        # that still pass one.
-        self.client = as_library_client(
-            client, self._trackseerr_user_id()
-        )
+        # LibraryClient facade (Lidarr); built once, never per request. A bare
+        # LidarrClient is wrapped for callers that still pass one.
+        self.client = as_library_client(client)
         self.download_manager = download_manager
         self.audio_converter = audio_converter
 
-    def _trackseerr_user_id(self):
-        resolver = getattr(self.config_manager, 'resolve_trackseerr_user_id', None)
-        if callable(resolver):
-            return resolver()
-        return self.config_manager.get_setting('trackseerr_user_id') or None
-
     def _backend(self) -> str:
-        return getattr(self.client, 'backend', 'lidarr')
+        return 'lidarr'
 
     def _has_library_target(self) -> bool:
-        """Whether the active backend can place files in a library.
+        """Whether the library backend can place files in a library.
 
-        Lidarr mode keeps the old behaviour of skipping organization/rescan
-        when Lidarr is not configured; Trackseerr mode always targets its
-        library.
+        Blissful is Lidarr-only: a target exists when Lidarr is configured.
         """
         if self.client is None:
             return False
-        if self._backend() == 'trackseerr':
-            return True
         config = self.config_manager.get_config()
         return bool(config.get('lidarr_url') and config.get('lidarr_api_key'))
 

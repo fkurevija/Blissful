@@ -2,20 +2,18 @@
 
 Blissful used to hand managers either the ``LidarrClient`` class (which they
 instantiated from ``lidarr_url``/``lidarr_api_key``) or a raw client instance.
-Blissful.py now passes a single request client (LidarrClient or TrackseerrClient)
-produced by ``create_request_client()``.
+Blissful.py now passes a single Lidarr client produced by
+``create_lidarr_client()``.
 
-This module normalises whatever is injected into a :class:`LibraryClient` so the
-managers never construct a client from configuration themselves:
+This module normalises whatever is injected into a :class:`LibraryClient` so
+the managers never construct a client from configuration themselves:
 
 * a :class:`~extend.library_client.LibraryClient` is used as-is (wrapped in the
-  small :class:`LibraryFacade` below so Lidarr-only queue/command helpers stay
+  small :class:`LibraryFacade` below so Lidarr queue/command helpers stay
   reachable without leaking the raw client),
-* a raw :class:`~extend.lidarr_client.LidarrClient` or
-  :class:`~extend.trackseerr_client.TrackseerrClient` is wrapped in a
+* a raw :class:`~extend.lidarr_client.LidarrClient` is wrapped in a
   ``LibraryClient``,
-* a legacy *class* argument is instantiated once (real client classes from
-  configuration, arbitrary classes without credentials so config is never read),
+* a legacy *class* argument is instantiated once from configuration,
 * anything else is treated as a duck-typed client and called through its own
   methods.
 """
@@ -25,7 +23,6 @@ from typing import Any, Optional
 
 from extend.library_client import LibraryClient
 from extend.lidarr_client import LidarrClient
-from extend.trackseerr_client import TrackseerrClient
 
 logger = logging.getLogger(__name__)
 
@@ -49,17 +46,12 @@ def _instantiate_legacy_class(client: type, config_manager) -> Any:
         cfg = _config_dict(config_manager)
         return LidarrClient(cfg.get('lidarr_url') or '',
                             cfg.get('lidarr_api_key') or '')
-    if issubclass(client, TrackseerrClient):
-        cfg = _config_dict(config_manager)
-        return TrackseerrClient(cfg.get('trackseerr_url') or '',
-                               cfg.get('feed_token') or '')
 
     # Arbitrary/duck-typed class: try credential-free constructors first so a
     # stray class argument never causes config credentials to be read.
     attempts = (
         lambda: client(),
         lambda: client(url='', api_key=''),
-        lambda: client(url='', api_key='', feed_token=''),
     )
     last_error = None
     for attempt in attempts:
@@ -78,27 +70,17 @@ class LibraryFacade(LibraryClient):
     ``LibraryClient`` deliberately exposes library reads/operations only; the
     failed-import and wanted-search managers also need Lidarr queue and command
     endpoints (``ManualImport``, queue deletion, command polling, naming
-    config).  Those are Lidarr concepts, so this subclass exposes them and
-    raises a clear :class:`LibraryOperationError` on Trackseerr instead of
-    silently no-op'ing.
+    config).
     """
 
-    def __init__(self, client: Any, trackseerr_user_id: Optional[int] = None):
+    def __init__(self, client: Any):
         if isinstance(client, LibraryClient):
-            # Preserve the inner client/backend without re-running the
-            # backend detection (a LibraryClient is not a TrackseerrClient).
+            # Preserve the inner client without re-wrapping.
             self.client = client.client
-            self.backend = client.backend
-            self.trackseerr_user_id = client.trackseerr_user_id
         else:
-            super().__init__(client, trackseerr_user_id)
+            super().__init__(client)
 
     def _lidarr(self) -> LidarrClient:
-        if self.backend != 'lidarr':
-            raise LibraryOperationError(
-                "This operation requires Lidarr, but the configured library "
-                "backend is Trackseerr."
-            )
         return self.client
 
     # Lidarr-only operations used by failed-import recovery and wanted search.
@@ -128,23 +110,18 @@ def resolve_library_client(client: Any, config_manager=None) -> Any:
     """Return a ``LibraryClient`` (or duck-typed client) for an injection."""
     if isinstance(client, LibraryClient):
         return LibraryFacade(client)
-    if isinstance(client, (LidarrClient, TrackseerrClient)):
+    if isinstance(client, LidarrClient):
         return LibraryFacade(client)
     if isinstance(client, type):
         return resolve_library_client(
-            _instantiate_legacy_class(client, config_manager), config_manager)
-    # Duck-typed client (test doubles, future backends): use its own methods.
+            _instantiate_legacy_class(client, config_manager), config_manager
+        )
+    # Duck-typed client (test doubles): use its own methods.
     return client
 
 
 def call_library(client: Any, name: str, *args, **kwargs):
-    """Call ``name`` on a resolved client with a clear error when absent.
-
-    ``LibraryClient`` covers the library operations; Lidarr-only queue/command
-    helpers are available on :class:`LibraryFacade`.  For duck-typed clients
-    the method is looked up directly.  Raises :class:`LibraryOperationError`
-    rather than AttributeError so callers can produce a meaningful failure.
-    """
+    """Call ``name`` on a resolved client with a clear error when absent."""
     fn = getattr(client, name, None)
     if callable(fn):
         return fn(*args, **kwargs)

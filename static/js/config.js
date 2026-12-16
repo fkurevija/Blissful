@@ -52,20 +52,10 @@ const CONFIG_SCHED = CfgB.scheduler;
 
 const CONFIG_FIELDS = [
     { key: 'lidarr_url', id: 'lidarrUrl', type: 'text', default: '' },
-    { key: 'lidarr_api_key', id: 'lidarrApiKey', type: 'secret', default: '', trim: true,
-          maskedPlaceholder: 'API Key configured (enter new key to change)',
-          plainPlaceholder: 'Your Lidarr API Key' },
-        { key: 'library_manager', id: 'libraryManager', type: 'select', default: 'lidarr' },
-        { key: 'trackseerr_url', id: 'trackseerrUrl', type: 'text', default: 'http://trackseerr:5250' },
-        { key: 'feed_token', id: 'feedToken', type: 'secret', default: '',
-                  maskedPlaceholder: 'Trackseerr API Key configured (enter new key to change)',
-                  plainPlaceholder: 'Trackseerr API Key' },
-        { key: 'trackseerr_username', id: 'trackseerrUsername', type: 'text', default: '' },
-                { key: 'trackseerr_password', id: 'trackseerrPassword', type: 'secret', default: '',
-                  trim: false,
-                  maskedPlaceholder: 'Trackseerr Password configured (enter new password to change)',
-                  plainPlaceholder: 'Trackseerr Password' },
-            { key: 'allowed_target_roots', id: 'allowedTargetRoots', type: 'list',
+    { key: 'lidarr_api_key', id: 'lidarrApiKey', type: 'secret', default: '',
+      maskedPlaceholder: 'API Key configured (enter new key to change)',
+      plainPlaceholder: 'Your Lidarr API Key' },
+    { key: 'allowed_target_roots', id: 'allowedTargetRoots', type: 'list',
       default: ['/downloads', '/media/Music'] },
     { key: 'output_format', id: 'outputFormat', type: 'select', default: 'mp3' },
     { key: 'quality', id: 'quality', type: 'select', default: '320k' },
@@ -103,7 +93,7 @@ const CONFIG_FIELDS = [
 
 const QUALITY_FIELD = CONFIG_FIELDS.find(f => f.key === 'quality');
 const COOKIES_FIELD = CONFIG_FIELDS.find(f => f.type === 'sharedSecret');
-const SECRET_KEYS = ['lidarr_api_key', 'feed_token', 'trackseerr_password',
+const SECRET_KEYS = ['lidarr_api_key',
     'spotify_client_secret', 'discogs_token',
     'acoustid_api_key', 'acoustid_user_key', 'auth_token'];
 
@@ -252,20 +242,9 @@ async function loadConfiguration() {
             if (desc.key === 'quality') return;  // applied after presets are built
             loadField(desc, config, savedFlags);
         });
-        // Safety net: a blank/legacy backend value would leave the selector
-        // empty; default it to whichever backend is running and configured.
-        await defaultLibraryManagerIfUnset(config);
         updateQualityPresets();
         loadField(QUALITY_FIELD, config, savedFlags);
         CONFIG_FIELDS.forEach(wireConfigField);
-
-        // Reflect the persisted backend in the status.
-                syncLibraryManagerUI();
-        const libraryManagerSelect = document.getElementById('libraryManager');
-        if (libraryManagerSelect && libraryManagerSelect.dataset.bound !== 'true') {
-            libraryManagerSelect.dataset.bound = 'true';
-            libraryManagerSelect.addEventListener('change', syncLibraryManagerUI);
-        }
 
         // Historical projection with no persisted key: keep it out of the
         // save payload so the server contract does not change.
@@ -307,97 +286,6 @@ async function loadConfiguration() {
     } catch (error) {
         console.error('Error loading configuration:', error);
         showNotification('Error loading configuration', 'error');
-    }
-}
-
-// Library Manager switch: reflect the persisted backend in the status.
-function syncLibraryManagerUI() {
-    const select = document.getElementById('libraryManager');
-    const status = document.getElementById('libraryManagerStatus');
-    if (!select) return;
-
-    const trackseerr = select.value === 'trackseerr';
-    if (status) status.textContent = trackseerr ? 'Active: Trackseerr' : 'Active: Lidarr';
-}
-
-// Default a blank/legacy library-backend selector to whichever backend is
-// running and configured, so the Library tab never loads with an empty select.
-async function defaultLibraryManagerIfUnset(config) {
-    const select = document.getElementById('libraryManager');
-    if (!select) return;
-    const hasValid = select.value
-        && Array.from(select.options).some(option => option.value === select.value);
-    if (hasValid) return;
-    try {
-        const res = await fetch('/api/health');
-        const health = await res.json();
-        const pick = health.trackseerr_reachable ? 'trackseerr'
-            : (health.lidarr_reachable ? 'lidarr' : '');
-        if (pick) {
-            select.value = pick;
-            if (config) config.library_manager = pick;
-        }
-    } catch (e) { /* keep the current selection */ }
-}
-
-// Test the Trackseerr backend from its own tile.
-async function testTrackseerrConnection() {
-    const result = document.getElementById('trackseerrConnectionResult');
-    const url = (document.getElementById('trackseerrUrl')?.value || '').trim();
-    const username = (document.getElementById('trackseerrUsername')?.value || '').trim();
-    const passwordInput = document.getElementById('trackseerrPassword');
-    const password = passwordInput?.value || '';
-    const hasSavedPassword = passwordInput?.dataset?.hasSavedKey === 'true';
-
-    if (result) {
-        result.className = 'message info';
-        result.textContent = 'Testing connection...';
-    }
-
-    try {
-        if (!url) {
-            if (result) {
-                result.className = 'message error';
-                result.textContent = 'Enter a Trackseerr URL';
-            }
-            return;
-        }
-        if (!username) {
-            if (result) {
-                result.className = 'message error';
-                result.textContent = 'Enter Trackseerr username';
-            }
-            return;
-        }
-        if (!password && !hasSavedPassword) {
-            if (result) {
-                result.className = 'message error';
-                result.textContent = 'Enter Trackseerr password';
-            }
-            return;
-        }
-
-        const payload = {
-            trackseerr_url: url,
-            trackseerr_username: username,
-        };
-        if (password) payload.trackseerr_password = password;
-
-        const response = await fetch('/api/test-trackseerr', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-        });
-        const data = await response.json().catch(() => ({}));
-        if (result) {
-            result.className = data.success ? 'message success' : 'message error';
-            result.textContent = data.message || data.error || (data.success ? 'Connected' : 'Connection failed');
-        }
-    } catch (error) {
-        if (result) {
-            result.className = 'message error';
-            result.textContent = 'Connection test failed: ' + error.message;
-        }
     }
 }
 
