@@ -1266,6 +1266,12 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         
         return response
     
+    # Docs root resolved relative to this module (the app package), not CWD,
+    # so the endpoint works inside the container where CWD is /app/config
+    # rather than /app. Tests may monkeypatch this to a temp stub docs tree.
+    DOCS_ROOT = Path(__file__).resolve().parents[1] / 'docs'
+
+
     # ==================== DOCUMENTATION ROUTES ====================
     
     @app.route('/api/docs/<doc_name>', methods=['GET'])
@@ -1280,25 +1286,24 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 or '\x00' in safe_name or '/' in safe_name or '\\' in safe_name):
             return jsonify({'success': False, 'error': 'Documentation file not found'}), 404
 
-        docs_root = Path(__file__).resolve().parents[1] / 'docs'
         # Only accept docs/guides when it resolves to a real child of docs/.
         # Otherwise a planted symlink could widen the allowed parents and turn
         # the docs endpoint into a read oracle for files outside the tree.
-        guides_dir = docs_root / 'guides'
+        guides_dir = DOCS_ROOT / 'guides'
         try:
             guides_resolved = guides_dir.resolve(strict=False)
         except (OSError, RuntimeError):
             guides_resolved = None
-        allowed_parents = {docs_root}
+        allowed_parents = {DOCS_ROOT}
         if (guides_resolved is not None
-                and guides_resolved.parent == docs_root):
+                and guides_resolved.parent == DOCS_ROOT):
             allowed_parents.add(guides_resolved)
 
-        candidates = [docs_root / f'{safe_name}.md']
-        if guides_resolved is not None and guides_resolved.parent == docs_root:
+        candidates = [DOCS_ROOT / f'{safe_name}.md']
+        if guides_resolved is not None and guides_resolved.parent == DOCS_ROOT:
             candidates.append(guides_resolved / f'{safe_name}.md')
         if safe_name == 'README':
-            candidates.append(Path('README.md').resolve())
+            candidates.append(DOCS_ROOT / 'README.md')
         docs_path = None
         for candidate in candidates:
             try:
@@ -1306,7 +1311,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             except OSError:
                 continue
             if resolved.parent not in allowed_parents and not (
-                safe_name == 'README' and resolved.parent == Path('.').resolve()
+                safe_name == 'README' and resolved.parent == DOCS_ROOT
             ):
                 continue
             if resolved.is_file():
