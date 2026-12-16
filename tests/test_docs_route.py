@@ -16,8 +16,11 @@ def _client(tmp_path, monkeypatch):
     (tmp_path / "docs" / "README.md").write_text("# Overview\n\nOverview body\n", encoding="utf-8")
     (tmp_path / "docs" / "guides" / "getting-started.md").write_text(
         "# Getting Started\n\nGuide body\n", encoding="utf-8")
-    # The route resolves docs/ relative to the process CWD.
-    monkeypatch.chdir(tmp_path)
+    # The route resolves docs/ relative to the app package (extend/routes.py),
+    # not CWD, so it works inside the container where CWD is /app/config.
+    # Point DOCS_ROOT at the temp stub docs tree.
+    import extend.routes as routes_module
+    monkeypatch.setattr(routes_module, 'DOCS_ROOT', tmp_path / "docs")
     app = Flask(__name__)
     # register_routes takes many deps but makes no registration-time calls, so
     # the docs route (which uses none of them) can be exercised with stubs.
