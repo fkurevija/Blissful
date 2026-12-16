@@ -277,6 +277,16 @@ class ConfigManager:
         """Return an error when a submitted config would weaken auth."""
         if not isinstance(data, dict):
             return 'Configuration body must be a JSON object'
+        # Reject keys the save path would silently drop: _validate_config
+        # copies only known settings, so a brand-new unknown key (e.g. a
+        # misspelling of 'trackseerr_username') would otherwise return 200
+        # without ever reaching config.json. Keys already known to this
+        # instance (defaults, config.json, or env) still pass, so an existing
+        # config.json and a GET->POST round-trip keep working.
+        unknown = sorted(key for key in data if key not in self.config)
+        if unknown:
+            return ('Unknown configuration key(s): ' + ', '.join(unknown)
+                    + ' - they would not be saved; fix the key name')
         if 'allowed_target_roots' in data:
             try:
                 parse_allowed_roots(data['allowed_target_roots'])

@@ -277,18 +277,18 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         # Surface the resolved backend so the UI selector always matches a
         # known option, even when a legacy/invalid value is persisted.
         safe_config['library_manager'] = config_manager.resolve_library_manager()
-        if 'lidarr_api_key' in safe_config and safe_config['lidarr_api_key']:
-            safe_config['lidarr_api_key'] = '***MASKED***'
-        if 'jellyfin_api_key' in safe_config and safe_config['jellyfin_api_key']:
-            safe_config['jellyfin_api_key'] = '***MASKED***'
-        if 'emby_api_key' in safe_config and safe_config['emby_api_key']:
-            safe_config['emby_api_key'] = '***MASKED***'
-        for secret_key in ('auth_token', 'spotify_client_secret', 'discogs_token',
-                           'youtube_cookies', 'feed_token', 'trackseerr_password',
-                           'discogs_consumer_key', 'discogs_consumer_secret',
-                           'acoustid_api_key', 'acoustid_user_key'):
-            if safe_config.get(secret_key):
-                safe_config[secret_key] = '***MASKED***'
+        # Pattern-based secret masking: mask ANY key whose name looks
+        # secret-like rather than a fixed allowlist. A legacy or misspelled
+        # key (e.g. the old single-r trackseer_password) would otherwise
+        # leak in plaintext because it was never enumerated. Masked values
+        # round-trip safely: the UI maps ***MASKED*** to ***KEEP_EXISTING***
+        # and the save path treats that as a keep-the-existing sentinel.
+        _secret_hints = ('password', 'passwd', 'pwd', 'token', 'secret',
+                         'cookie', 'credential', '_key', 'apikey')
+        for _key in list(safe_config.keys()):
+            if safe_config.get(_key) and any(
+                    hint in _key.lower() for hint in _secret_hints):
+                safe_config[_key] = '***MASKED***'
         return jsonify(safe_config)
     
     @app.route('/api/config', methods=['POST'])

@@ -2429,3 +2429,90 @@ def test_downloads_js_declares_failures_before_use():
     declaration = js.index('const failures = ')
     first_use = js.index('failures.length')
     assert declaration < first_use
+
+
+def test_unknown_config_key_rejected_while_known_keys_still_save(tmp_path):
+    """Regression (silent config drop): a brand-new/misspelled key used to
+    return success while _validate_config quietly omitted it. It must now be
+    rejected by name and nothing written, while known keys still save."""
+    cfg_file = tmp_path / 'config.json'
+    cm = ConfigManager(config_file=str(cfg_file))
+    err = cm.validate_submission({'trackseer_username': 'PROBE_XY'})  # single-r typo
+    assert err and 'trackseer_username' in err
+    assert cm.save_config({'trackseer_username': 'PROBE_XY'}) is False
+    assert not cfg_file.exists(), 'rejected save must not write config.json'
+    # Correctly spelled, known keys are unaffected by the guard.
+    assert cm.save_config({'trackseerr_username': 'real-user'}) is True
+    assert cm.get_config()['trackseerr_username'] == 'real-user'
+
+
+def test_get_config_masks_secret_like_keys_including_legacy_spelling(monkeypatch, tmp_path):
+    """GET /api/config must mask any secret-like key, including a legacy or
+    misspelled one that the old explicit allowlist would have leaked."""
+    from flask import Flask
+    from extend.routes import register_routes
+    from extend.auth import install_auth
+
+    token = 'topsecret-topsecret-topsecret-topsecret'
+    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', token)
+    cfg_file = tmp_path / 'config.json'
+    # Unknown keys survive on load (config_schema.normalize_config), so a
+    # legacy misspelling written straight to disk lands in the live config.
+    cfg_file.write_text(json.dumps({
+        'trackseer_password': 'legacy-leak',
+        'trackseerr_password': 'real-secret',
+        'lidarr_api_key': 'lidarr-key',
+        'quality': 'high',
+    }), encoding='utf-8')
+    cfg = ConfigManager(config_file=str(cfg_file))
+    app = Flask(__name__, template_folder=str(
+        Path(__file__).resolve().parents[1] / 'templates'))
+    install_auth(app, cfg)
+
+    class Stub:
+        def __init__(self, *a, **k):
+            pass
+
+        def check_ffmpeg(self):
+            return True
+
+        def check_ytdlp(self):
+            return True
+
+        def check_runtime_health(self):
+            return {'js_runtime_available': False,
+                    'pot_provider_reachable': False}
+
+    register_routes(
+        app=app, config_manager=cfg, lidarr_client=Stub,
+        download_manager=Stub(), audio_converter=Stub(), source_manager=Stub(),
+        auth_manager=Stub(), request_manager=Stub(), album_manager=Stub(),
+        track_manager=Stub(), sources_api=Stub(), system_utils=Stub(),
+        job_manager=None,
+    )
+    with app.test_client() as client:
+        resp = client.get('/api/config',
+                          headers={'Authorization': 'Bearer ' + token})
+        assert resp.status_code == 200, resp.get_json()
+        data = resp.get_json()
+    # Secret-like keys are masked - including the legacy single-r spelling.
+    assert data['trackseer_password'] == '***MASKED***'
+    assert data['trackseerr_password'] == '***MASKED***'
+    assert data['lidarr_api_key'] == '***MASKED***'
+    # Non-secret keys are left intact.
+    assert data['quality'] == 'high'
+
+
+def test_source_manager_loads_full_extractor_catalog():
+    """Regression (yt-dlp 2026.11 removed private _ALL_CLASSES): the source
+    catalog must load via gen_extractor_classes(), not fall back to the
+    4-item stub. Skipped only if yt-dlp itself is unimportable here."""
+    try:
+        import yt_dlp.extractor  # noqa: F401
+    except Exception:
+        pytest.skip('yt-dlp not importable in this environment')
+    from extend.source_manager import SourceManager
+    sources = SourceManager().get_all_extractors()
+    assert len(sources) > 100, (
+        f'expected the full yt-dlp extractor catalog, got {len(sources)} '
+        '(fallback path - gen_extractor_classes import failed?)')
