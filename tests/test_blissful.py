@@ -2516,3 +2516,25 @@ def test_source_manager_loads_full_extractor_catalog():
     assert len(sources) > 100, (
         f'expected the full yt-dlp extractor catalog, got {len(sources)} '
         '(fallback path - gen_extractor_classes import failed?)')
+
+
+def test_source_manager_excludes_spotify_from_catalog():
+    """Regression (spotify filtered by _VALID_URL, not just name/ie_key): the
+    multi-service KnownDRMIE extractor lists open.spotify.com in its
+    _VALID_URL, so a name-only filter would still surface it in a 'spotify'
+    search. It must be dropped entirely: the search returns nothing and no
+    catalog entry mentions spotify."""
+    try:
+        import yt_dlp.extractor  # noqa: F401
+    except Exception:
+        pytest.skip('yt-dlp not importable in this environment')
+    from extend.source_manager import SourceManager
+    manager = SourceManager()
+    sources = manager.get_all_extractors()
+    # A 'spotify' search must return nothing (spotify is metadata-only).
+    assert manager.search_extractors('spotify') == []
+    # No catalog entry may mention spotify in name, ie_key or description.
+    leakers = [s for s in sources
+               if 'spotify' in (s['name'] + s['ie_key'] + s['description']).lower()]
+    assert not leakers, (
+        f'spotify leaked into the source catalog: {leakers[:3]}')
