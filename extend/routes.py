@@ -81,6 +81,11 @@ def _normalize_root_folders(paths):
     return normalized
 
 
+# Docs root resolved relative to this module (the app package), not CWD,
+# so the endpoint works inside the container where CWD is /app/config
+# rather than /app. Tests may monkeypatch extend.routes.DOCS_ROOT.
+DOCS_ROOT = Path(__file__).resolve().parents[1] / 'docs'
+
 def register_routes(app, config_manager, request_client=None, download_manager=None,
                     audio_converter=None, source_manager=None, auth_manager=None,
                     request_manager=None, album_manager=None, track_manager=None,
@@ -1023,8 +1028,74 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
 
     # ==================== WANTED SEARCH / STALE CLEANUP ====================
 
+    def _get_trackseerr_wanted_items(config_manager):
+        """Return Trackseerr library albums that still have missing tracks.
+
+        Trackseerr has no Lidarr-style Wanted/Missing list, so we scan its
+        library albums and report any album whose tracks are not all present
+        on disk.  Mirrors the shape of Lidarr wanted items so the UI tab works
+        for either backend.
+        """
+        saved = config_manager.get_config()
+        url = str(saved.get('trackseerr_url') or '').strip()
+        username = str(saved.get('trackseerr_username') or '').strip()
+        password = str(saved.get('trackseerr_password') or '')
+        if not url:
+            return {'success': False, 'error': 'Trackseerr URL is required'}
+        if not username or not password:
+            return {'success': False,
+                    'error': 'Trackseerr username and password are required'}
+        client = create_trackseerr_client(
+            url=url, feed_token='', username=username, password=password,
+            config_manager=config_manager)
+        login = client.login()
+        if not login.get('success'):
+            return login
+        try:
+            albums = client.get_library_albums_paginated(limit=100, max_pages=10) or []
+        except Exception as exc:
+            logger.exception("Failed to load Trackseerr library albums for wanted scan")
+            return {'success': False, 'error': 'Could not load Trackseerr library albums'}
+        wanted = []
+        for album in albums or []:
+            if not isinstance(album, dict):
+                continue
+            album_id = album.get('id')
+            if album_id is None:
+                continue
+            # Trackseerr's library/albums response carries missing_track_count
+            # directly — no per-album track fetch needed.
+            missing = int(album.get('missing_track_count') or 0)
+            if missing == 0:
+                continue
+            title = str(album.get('title') or album.get('albumTitle') or '')
+            artist = str(album.get('artist') or album.get('artistName') or '')
+            wanted.append({
+                'id': album_id,
+                'albumId': album_id,
+                'artistId': album.get('artistId'),
+                'artist': artist,
+                'title': title,
+                'albumType': str(album.get('albumType') or ''),
+                'secondaryTypes': [],
+                'releaseDate': str(album.get('releaseDate') or ''),
+                'missing': missing,
+                'monitored': True,
+                'label': '%s - %s' % (artist, title) if artist and title else
+                       (artist or title or 'Wanted album %s' % album_id),
+            })
+        return {'success': True, 'items': wanted}
+
     @app.route('/api/wanted', methods=['GET'])
     def get_wanted_items():
+        # Follow the configured library manager: Trackseerr has its own
+        # library (no Lidarr-style Wanted/Missing list), Lidarr keeps the
+        # existing wanted_search behaviour.
+        if config_manager.resolve_library_manager() == 'trackseerr':
+            result = _get_trackseerr_wanted_items(config_manager)
+            if not result.get('success'):
+                return jsonify(result), 400
+            return jsonify(result)
         if not wanted_search:
             return jsonify({'success': False, 'error': 'Wanted search unavailable'}), 404
         return jsonify({'success': True, 'items': wanted_search.get_wanted()})
@@ -1197,6 +1268,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         
         return response
     
+
     # ==================== DOCUMENTATION ROUTES ====================
     
     @app.route('/api/docs/<doc_name>', methods=['GET'])
@@ -1211,25 +1283,24 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 or '\x00' in safe_name or '/' in safe_name or '\\' in safe_name):
             return jsonify({'success': False, 'error': 'Documentation file not found'}), 404
 
-        docs_root = Path('docs').resolve()
         # Only accept docs/guides when it resolves to a real child of docs/.
         # Otherwise a planted symlink could widen the allowed parents and turn
         # the docs endpoint into a read oracle for files outside the tree.
-        guides_dir = docs_root / 'guides'
+        guides_dir = DOCS_ROOT / 'guides'
         try:
             guides_resolved = guides_dir.resolve(strict=False)
         except (OSError, RuntimeError):
             guides_resolved = None
-        allowed_parents = {docs_root}
+        allowed_parents = {DOCS_ROOT}
         if (guides_resolved is not None
-                and guides_resolved.parent == docs_root):
+                and guides_resolved.parent == DOCS_ROOT):
             allowed_parents.add(guides_resolved)
 
-        candidates = [docs_root / f'{safe_name}.md']
-        if guides_resolved is not None and guides_resolved.parent == docs_root:
+        candidates = [DOCS_ROOT / f'{safe_name}.md']
+        if guides_resolved is not None and guides_resolved.parent == DOCS_ROOT:
             candidates.append(guides_resolved / f'{safe_name}.md')
         if safe_name == 'README':
-            candidates.append(Path('README.md').resolve())
+            candidates.append(DOCS_ROOT / 'README.md')
         docs_path = None
         for candidate in candidates:
             try:
@@ -1237,7 +1308,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             except OSError:
                 continue
             if resolved.parent not in allowed_parents and not (
-                safe_name == 'README' and resolved.parent == Path('.').resolve()
+                safe_name == 'README' and resolved.parent == DOCS_ROOT
             ):
                 continue
             if resolved.is_file():
