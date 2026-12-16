@@ -3,6 +3,7 @@
 Run with:  python -m pytest tests -q
 """
 
+import inspect
 import json
 import logging
 import os
@@ -2538,3 +2539,142 @@ def test_source_manager_excludes_spotify_from_catalog():
                if 'spotify' in (s['name'] + s['ie_key'] + s['description']).lower()]
     assert not leakers, (
         f'spotify leaked into the source catalog: {leakers[:3]}')
+def test_trackseerr_search_uses_discovery_endpoint(monkeypatch):
+    """Search methods target /api/discovery/search; no /api/search/* remains."""
+    from extend.trackseerr_client import TrackseerrClient
+
+    client = TrackseerrClient('http://trackseerr:5250', username='user', password='***')
+    captured = {}
+
+    def fake_login():
+        client._logged_in = True
+        return {'success': True, 'user': {'id': 1}}
+
+    def fake_get(path, params=None):
+        captured['path'] = path
+        captured['params'] = dict(params or {})
+        return {'items': [], 'query': 'beatles', 'type': 'artist', 'count': 0}
+
+    monkeypatch.setattr(client, 'login', fake_login)
+    monkeypatch.setattr(client, '_get', fake_get)
+    client.search_artists('beatles')
+    assert captured['path'] == '/api/discovery/search'
+    assert captured['params']['q'] == 'beatles'
+    assert captured['params']['type'] == 'artist'
+    assert 1 <= int(captured['params']['limit']) <= 50
+
+    # No legacy /api/search/* path remains anywhere in the client.
+    client_source = Path(inspect.getfile(TrackseerrClient))
+    assert '/api/search/' not in client_source.read_text(encoding='utf-8')
+
+
+def test_trackseerr_search_albums_tracks_all_use_discovery_endpoint(monkeypatch):
+    """All search variants target /api/discovery/search with their type param."""
+    from extend.trackseerr_client import TrackseerrClient
+
+    client = TrackseerrClient('http://trackseerr:5250', username='user', password='***')
+    paths = []
+
+    def fake_login():
+        client._logged_in = True
+        return {'success': True, 'user': {'id': 1}}
+
+    def fake_get(path, params=None):
+        paths.append((path, dict(params or {})))
+        return {'items': [], 'query': 'x', 'type': 'all', 'count': 0}
+
+    monkeypatch.setattr(client, 'login', fake_login)
+    monkeypatch.setattr(client, '_get', fake_get)
+    client.search_albums('abbey')
+    client.search_tracks('come together')
+    client.search_all('beatles')
+    assert [path for path, _ in paths] == ['/api/discovery/search'] * 3
+    assert paths[0][1]['type'] == 'album'
+    assert paths[1][1]['type'] == 'track'
+    assert paths[2][1]['type'] == 'all'
+
+
+def test_trackseerr_search_artists_maps_discovery_response(monkeypatch):
+    """Discovery items map to the shape the request UI and add_artist consume."""
+    from extend.trackseerr_client import TrackseerrClient
+
+    client = TrackseerrClient('http://trackseerr:5250', username='user', password='***')
+
+    def fake_login():
+        client._logged_in = True
+        return {'success': True, 'user': {'id': 1}}
+
+    def fake_get(path, params=None):
+        assert path == '/api/discovery/search'
+        assert params['type'] == 'artist'
+        return payload
+
+    monkeypatch.setattr(client, 'login', fake_login)
+    monkeypatch.setattr(client, '_get', fake_get)
+
+    payload = {
+        'query': 'beatles',
+        'type': 'artist',
+        'count': 2,
+        'items': [
+            {
+                'id': 'discovery-item-1',
+                'item_type': 'artist',
+                'title': 'The Beatles',
+                'artist': 'The Beatles',
+                'cover_url': 'https://example.com/beatles.jpg',
+                'artist_discovery_id': 'ad-1',
+                'library_artist_id': 'lib-1',
+                'mbid': 'mbid-1',
+                'track_count': 13,
+                'status': 'available',
+            },
+            {'id': 'x', 'item_type': 'album', 'title': 'Not an artist'},
+        ],
+    }
+
+    results = client.search_artists('beatles')
+    assert len(results) == 1
+    artist = results[0]
+    assert artist['id'] == 'lib-1'
+    assert artist['artistName'] == 'The Beatles'
+    assert artist['foreignArtistId'] == 'ad-1'
+    assert artist['mbid'] == 'mbid-1'
+    assert artist['images'] == [{'url': 'https://example.com/beatles.jpg'}]
+    assert artist['statistics']['albumCount'] == 13
+    assert artist['item_type'] == 'artist'
+
+
+def test_trackseerr_search_logs_in_once_per_client(monkeypatch):
+    """Searching logs in with configured credentials and reuses the session."""
+    from extend.trackseerr_client import TrackseerrClient
+
+    client = TrackseerrClient('http://trackseerr:5250', username='user', password='***')
+    calls = {'login': 0}
+
+    def fake_login():
+        calls['login'] += 1
+        client._logged_in = True
+        return {'success': True, 'user': {'id': 7}}
+
+    def fake_get(path, params=None):
+        return {'items': [], 'query': 'x', 'type': 'artist', 'count': 0}
+
+    monkeypatch.setattr(client, 'login', fake_login)
+    monkeypatch.setattr(client, '_get', fake_get)
+    client.search_artists('a')
+    client.search_artists('b')
+    assert calls['login'] == 1
+
+
+def test_trackseerr_search_requires_credentials():
+    """Searching without configured credentials fails clearly instead of 401ing."""
+    from extend.trackseerr_client import TrackseerrClient
+
+    client = TrackseerrClient('http://trackseerr:5250')
+    try:
+        client.search_artists('anything')
+    except RuntimeError as exc:
+        assert 'username and password' in str(exc)
+    else:
+        raise AssertionError('expected RuntimeError for missing credentials')

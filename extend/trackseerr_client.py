@@ -133,14 +133,26 @@ class TrackseerrClient:
         return headers
 
     def _get(self, path: str, params: Optional[Dict[str, str]] = None) -> Any:
-        """Make GET request to Trackseerr API"""
+        """Make GET request to Trackseerr API.
+
+        Raises:
+            requests.HTTPError: on 4xx/5xx responses (e.g. 401 when the
+            session is invalid, 404 when the item is not in the library).
+            Callers handle these; the request-manager API layer converts
+            them to {'success': False, 'error': ...} responses instead of
+            letting them surface as uncaught 500s.
+        """
         url = f"{self.url}{path}"
         response = self.session.get(url, headers=self._headers(), params=params, timeout=10)
         response.raise_for_status()
         return response.json()
 
     def _post(self, path: str, json_data: Optional[Dict[str, Any]] = None) -> Any:
-        """Make POST request to Trackseerr API"""
+        """Make POST request to Trackseerr API.
+
+        Raises:
+            requests.HTTPError: on 4xx/5xx responses, same as _get().
+        """
         url = f"{self.url}{path}"
         response = self.session.post(url, headers=self._headers(), json=json_data, timeout=10)
         response.raise_for_status()
@@ -154,21 +166,130 @@ class TrackseerrClient:
         return response.json()
 
     # Search endpoints
-    def search_artists(self, q: str) -> List[Dict]:
-        """Search for artists by query"""
-        return self._get("/api/search/artist", params={"q": q})
+    def _clamp_limit(self, limit: int) -> int:
+        """Clamp a page size to Trackseerr's allowed 1-50 range."""
+        try:
+            value = int(limit)
+        except (TypeError, ValueError):
+            return 25
+        return max(1, min(50, value))
 
-    def search_albums(self, q: str) -> List[Dict]:
-        """Search for albums by query"""
-        return self._get("/api/search/album", params={"q": q})
+    def _ensure_authenticated(self) -> None:
+        """Ensure a logged-in session exists for auth-gated endpoints.
 
-    def search_tracks(self, q: str) -> List[Dict]:
-        """Search for tracks by query"""
-        return self._get("/api/search/track", params={"q": q})
+        GET /api/discovery/search (and the library endpoints) require an
+        authenticated user session; a feed token alone is not a library
+        credential. Log in with the configured username/password on first
+        use and reuse the session cookie (requests.Session persists it)
+        for the lifetime of the client.
+        """
+        if getattr(self, "_logged_in", False):
+            return
+        if not self.username or not self.password:
+            raise RuntimeError(
+                "Trackseerr username and password are required for search"
+            )
+        login = self.login()
+        if not login.get("success"):
+            raise RuntimeError(
+                "Trackseerr authentication failed: "
+                + str(login.get("error", "unknown error"))
+            )
 
-    def search_all(self, q: str) -> Dict:
-        """Search all (artists, albums, tracks)"""
-        return self._get("/api/search", params={"q": q})
+    def _map_search_item(self, item: Any) -> Dict[str, Any]:
+        """Map a Trackseerr discovery item to the shape consumed by the
+        request UI (artistName, images[], disambiguation,
+        statistics.albumCount) and LibraryClient.add_artist
+        (id, foreignArtistId, mbid).
+
+        The request id is the Trackseerr library id for the item's type
+        (library_artist_id / library_album_id / library_track_id) when the
+        item is already in the library (that is what POST /api/requests
+        with type=discography accepts), falling back to the discovery
+        provider's artist id and then the item id.
+        """
+        if not isinstance(item, dict):
+            return {}
+        item_type = item.get("item_type")
+        # Trackseerr discovery items carry the library id under a type-specific
+        # field; prefer the field matching the item type, then fall through to
+        # the discovery provider id and finally the item id.
+        library_id = None
+        if item_type == "artist":
+            library_id = item.get("library_artist_id")
+        elif item_type == "album":
+            library_id = item.get("library_album_id")
+        elif item_type == "track":
+            library_id = item.get("library_track_id")
+        if not library_id:
+            library_id = item.get("artist_discovery_id") or item.get("id")
+        cover_url = item.get("cover_url")
+        mapped: Dict[str, Any] = {
+            "id": library_id,
+            "artistName": item.get("artist") or item.get("title") or "",
+            "foreignArtistId": item.get("artist_discovery_id") or item.get("id") or "",
+            "mbid": item.get("mbid") or "",
+            "images": [{"url": cover_url}] if cover_url else [],
+            "disambiguation": item.get("status") or item.get("record_type") or "",
+            "genres": [],
+            "item_type": item_type,
+        }
+        if item_type == "artist" and item.get("track_count") is not None:
+            mapped["statistics"] = {"albumCount": item.get("track_count")}
+        return mapped
+
+    def search_artists(self, q: str, limit: int = 25) -> List[Dict]:
+        """Search for artists by query via GET /api/discovery/search (type=artist).
+
+        Trackseerr has no artist/album/track search router; discovery search is the
+        real endpoint and it is auth-gated, so the client logs in with
+        the configured credentials before searching.
+        """
+        self._ensure_authenticated()
+        params = {"q": q, "type": "artist", "limit": self._clamp_limit(limit)}
+        data = self._get("/api/discovery/search", params=params)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        return [
+            self._map_search_item(item)
+            for item in items
+            if isinstance(item, dict) and item.get("item_type") == "artist"
+        ]
+
+    def search_albums(self, q: str, limit: int = 25) -> List[Dict]:
+        """Search for albums by query via GET /api/discovery/search (type=album)."""
+        self._ensure_authenticated()
+        params = {"q": q, "type": "album", "limit": self._clamp_limit(limit)}
+        data = self._get("/api/discovery/search", params=params)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        return [
+            self._map_search_item(item)
+            for item in items
+            if isinstance(item, dict) and item.get("item_type") == "album"
+        ]
+
+    def search_tracks(self, q: str, limit: int = 25) -> List[Dict]:
+        """Search for tracks by query via GET /api/discovery/search (type=track)."""
+        self._ensure_authenticated()
+        params = {"q": q, "type": "track", "limit": self._clamp_limit(limit)}
+        data = self._get("/api/discovery/search", params=params)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        return [
+            self._map_search_item(item)
+            for item in items
+            if isinstance(item, dict) and item.get("item_type") == "track"
+        ]
+
+    def search_all(self, q: str, limit: int = 25) -> List[Dict]:
+        """Search artists, albums and tracks via GET /api/discovery/search (type=all).
+
+        Returns the mapped discovery items; callers filter by
+        ``item_type`` when they need a single kind.
+        """
+        self._ensure_authenticated()
+        params = {"q": q, "type": "all", "limit": self._clamp_limit(limit)}
+        data = self._get("/api/discovery/search", params=params)
+        items = data.get("items", []) if isinstance(data, dict) else []
+        return [self._map_search_item(item) for item in items if isinstance(item, dict)]
 
     # Library endpoints
     def get_artist(self, artist_id: Union[int, str]) -> Dict:
