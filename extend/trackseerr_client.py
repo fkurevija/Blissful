@@ -133,14 +133,26 @@ class TrackseerrClient:
         return headers
 
     def _get(self, path: str, params: Optional[Dict[str, str]] = None) -> Any:
-        """Make GET request to Trackseerr API"""
+        """Make GET request to Trackseerr API.
+
+        Raises:
+            requests.HTTPError: on 4xx/5xx responses (e.g. 401 when the
+            session is invalid, 404 when the item is not in the library).
+            Callers handle these; the request-manager API layer converts
+            them to {'success': False, 'error': ...} responses instead of
+            letting them surface as uncaught 500s.
+        """
         url = f"{self.url}{path}"
         response = self.session.get(url, headers=self._headers(), params=params, timeout=10)
         response.raise_for_status()
         return response.json()
 
     def _post(self, path: str, json_data: Optional[Dict[str, Any]] = None) -> Any:
-        """Make POST request to Trackseerr API"""
+        """Make POST request to Trackseerr API.
+
+        Raises:
+            requests.HTTPError: on 4xx/5xx responses, same as _get().
+        """
         url = f"{self.url}{path}"
         response = self.session.post(url, headers=self._headers(), json=json_data, timeout=10)
         response.raise_for_status()
@@ -190,19 +202,27 @@ class TrackseerrClient:
         statistics.albumCount) and LibraryClient.add_artist
         (id, foreignArtistId, mbid).
 
-        The request id is the Trackseerr library artist id when the
-        artist is already in the library (that is what
-        POST /api/requests with type=discography accepts), falling back
-        to the discovery provider's artist id and then the item id.
+        The request id is the Trackseerr library id for the item's type
+        (library_artist_id / library_album_id / library_track_id) when the
+        item is already in the library (that is what POST /api/requests
+        with type=discography accepts), falling back to the discovery
+        provider's artist id and then the item id.
         """
         if not isinstance(item, dict):
             return {}
         item_type = item.get("item_type")
-        library_id = (
-            item.get("library_artist_id")
-            or item.get("artist_discovery_id")
-            or item.get("id")
-        )
+        # Trackseerr discovery items carry the library id under a type-specific
+        # field; prefer the field matching the item type, then fall through to
+        # the discovery provider id and finally the item id.
+        library_id = None
+        if item_type == "artist":
+            library_id = item.get("library_artist_id")
+        elif item_type == "album":
+            library_id = item.get("library_album_id")
+        elif item_type == "track":
+            library_id = item.get("library_track_id")
+        if not library_id:
+            library_id = item.get("artist_discovery_id") or item.get("id")
         cover_url = item.get("cover_url")
         mapped: Dict[str, Any] = {
             "id": library_id,

@@ -3,6 +3,7 @@
 Run with:  python -m pytest tests -q
 """
 
+import inspect
 import json
 import logging
 import os
@@ -2563,8 +2564,8 @@ def test_trackseerr_search_uses_discovery_endpoint(monkeypatch):
     assert 1 <= int(captured['params']['limit']) <= 50
 
     # No legacy /api/search/* path remains anywhere in the client.
-    source = Path(__file__).resolve().parents[1] / 'extend' / 'trackseerr_client.py'
-    assert '/api/search/' not in source.read_text(encoding='utf-8')
+    client_source = Path(inspect.getfile(TrackseerrClient))
+    assert '/api/search/' not in client_source.read_text(encoding='utf-8')
 
 
 def test_trackseerr_search_albums_tracks_all_use_discovery_endpoint(monkeypatch):
