@@ -183,6 +183,16 @@ def test_resolve_library_manager_normalizes_legacy_trackseer(tmp_path, monkeypat
     empty = ConfigManager(config_file=str(tmp_path / 'missing.json'))
     assert empty.resolve_library_manager() == 'trackseerr'
 
+    # A garbage persisted value falls through to the env fallback and then
+    # to the default, never returned verbatim.
+    garbage = tmp_path / 'garbage.json'
+    garbage.write_text(json.dumps({'library_manager': 'foobar'}), encoding='utf-8')
+    monkeypatch.delenv('BLISSFUL_REQUEST_BACKEND', raising=False)
+    assert ConfigManager(config_file=str(garbage)).resolve_library_manager() == 'lidarr'
+
+    monkeypatch.setenv('BLISSFUL_REQUEST_BACKEND', 'trackseerr')
+    assert ConfigManager(config_file=str(garbage)).resolve_library_manager() == 'trackseerr'
+
 
 def test_api_config_surfaces_resolved_library_manager(monkeypatch, tmp_path):
     # The UI selector reads /api/config; it must always receive a value that
