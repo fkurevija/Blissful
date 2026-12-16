@@ -164,6 +164,126 @@ def test_test_trackseerr_logs_in_and_stores_user_id(monkeypatch, tmp_path):
         assert cfg.get_config()['trackseerr_user_id'] == 42
 
 
+def test_resolve_library_manager_falls_back_for_invalid_values(tmp_path, monkeypatch):
+    # A persisted value outside the known backends (e.g. a typo) must never be
+    # returned verbatim: it falls through to the env fallback and then the
+    # default, so the UI selector and routing always see a valid backend id.
+    monkeypatch.delenv('BLISSFUL_REQUEST_BACKEND', raising=False)
+
+    # A valid persisted value is returned unchanged.
+    ok = tmp_path / 'ok.json'
+    ok.write_text(json.dumps({'library_manager': 'trackseerr'}), encoding='utf-8')
+    assert ConfigManager(config_file=str(ok)).resolve_library_manager() == 'trackseerr'
+
+    # A garbage persisted value falls through to the default when no env is set.
+    garbage = tmp_path / 'garbage.json'
+    garbage.write_text(json.dumps({'library_manager': 'foobar'}), encoding='utf-8')
+    assert ConfigManager(config_file=str(garbage)).resolve_library_manager() == 'lidarr'
+
+    # With a valid env value set, the garbage falls through to the env.
+    monkeypatch.setenv('BLISSFUL_REQUEST_BACKEND', 'trackseerr')
+    assert ConfigManager(config_file=str(garbage)).resolve_library_manager() == 'trackseerr'
+
+    # The env value is validated the same way: an invalid env value also lands
+    # on the default instead of being returned or misrouted.
+    monkeypatch.setenv('BLISSFUL_REQUEST_BACKEND', 'trackseer')
+    assert ConfigManager(config_file=str(garbage)).resolve_library_manager() == 'lidarr'
+
+
+def test_api_config_surfaces_resolved_library_manager(monkeypatch, tmp_path):
+    # The UI selector reads /api/config; it must always receive a value that
+    # matches a known option, even when the persisted value is invalid (e.g.
+    # a typo): the resolved fallback is surfaced instead.
+    from flask import Flask
+    from extend.routes import register_routes
+
+    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', 'topsecret-topsecret-topsecret-topsecret')
+    monkeypatch.delenv('BLISSFUL_REQUEST_BACKEND', raising=False)
+    config_file = tmp_path / 'config.json'
+    config_file.write_text(json.dumps({'library_manager': 'trackseer'}), encoding='utf-8')
+    cfg = ConfigManager(config_file=str(config_file))
+    app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / 'templates'))
+    install_auth(app, cfg)
+
+    class Stub:
+        def __init__(self, *a, **k):
+            pass
+
+    register_routes(
+        app=app, config_manager=cfg, lidarr_client=Stub,
+        download_manager=Stub(), audio_converter=Stub(), source_manager=Stub(),
+        auth_manager=Stub(), request_manager=Stub(), album_manager=Stub(),
+        track_manager=Stub(), sources_api=Stub(), system_utils=Stub(),
+        job_manager=None,
+    )
+    headers = {'X-Blissful-Token': 'topsecret-topsecret-topsecret-topsecret'}
+    with app.test_client() as client:
+        resp = client.get('/api/config', headers=headers)
+        assert resp.status_code == 200
+        assert resp.get_json()['library_manager'] == 'lidarr'
+
+
+def test_library_paths_routes_invalid_value_to_default_backend(monkeypatch, tmp_path):
+    # A typo'd persisted value must not misroute library paths to the
+    # Trackseerr client: it resolves to the default backend (Lidarr).
+    from flask import Flask
+    from extend.routes import register_routes
+
+    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', 'topsecret-topsecret-topsecret-topsecret')
+    monkeypatch.delenv('BLISSFUL_REQUEST_BACKEND', raising=False)
+    config_file = tmp_path / 'config.json'
+    config_file.write_text(json.dumps({
+        'library_manager': 'trackseer',
+        'lidarr_url': 'http://lidarr:8686',
+        'lidarr_api_key': 'key',
+    }), encoding='utf-8')
+    cfg = ConfigManager(config_file=str(config_file))
+    app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / 'templates'))
+    install_auth(app, cfg)
+
+    class Stub:
+        def __init__(self, *a, **k):
+            pass
+
+    class FakeLidarr:
+        def test_connection(self):
+            return {'success': True, 'message': 'Connected'}
+
+        def get_root_folders(self):
+            return [{'path': '/music/Artist/Album'}]
+
+    created = {}
+
+    def fake_create_lidarr(**kwargs):
+        created['lidarr'] = kwargs
+        return FakeLidarr()
+
+    def forbidden_trackseerr(**kwargs):
+        created['trackseerr_misroute'] = True
+        raise AssertionError('invalid persisted value must not route to Trackseerr')
+
+    monkeypatch.setattr('extend.routes.create_lidarr_client', fake_create_lidarr)
+    monkeypatch.setattr('extend.routes.create_trackseerr_client', forbidden_trackseerr)
+    register_routes(
+        app=app, config_manager=cfg, lidarr_client=Stub,
+        download_manager=Stub(), audio_converter=Stub(), source_manager=Stub(),
+        auth_manager=Stub(), request_manager=Stub(), album_manager=Stub(),
+        track_manager=Stub(), sources_api=Stub(), system_utils=Stub(),
+        job_manager=None,
+    )
+    headers = {'X-Blissful-Token': 'topsecret-topsecret-topsecret-topsecret'}
+    with app.test_client() as client:
+        resp = client.post('/api/library-paths', json={}, headers=headers)
+        assert resp.status_code == 200, resp.get_json()
+        data = resp.get_json()
+        assert data['success']
+        assert data['library_manager'] == 'lidarr'
+        assert data['paths'] == [{'lidarr_path': '/music/Artist/Album',
+                                  'suggested_local_path': '/music/Artist/Album'}]
+        assert created['lidarr']['url'] == 'http://lidarr:8686'
+        assert 'trackseerr_misroute' not in created
+
+
 def test_test_trackseerr_blank_password_uses_saved(monkeypatch, tmp_path):
     from flask import Flask
     from extend.routes import register_routes

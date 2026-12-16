@@ -901,7 +901,8 @@ class ConfigManager:
         A value persisted in config.json wins. ``BLISSFUL_REQUEST_BACKEND`` is
         only a fallback for deployments that have not saved the switch, so an
         environment override can never silently redirect a deployment that has
-        already chosen a backend in the UI.
+        already chosen a backend in the UI. Values outside the known backends
+        (e.g. typos) are treated as unset and fall through to the default.
         """
         if 'library_manager' in self._file_keys:
             value = str(self.config.get('library_manager') or '').strip().lower()
