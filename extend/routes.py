@@ -1023,10 +1023,79 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
 
     # ==================== WANTED SEARCH / STALE CLEANUP ====================
 
+    def _get_trackseerr_wanted_items(config_manager):
+        """Return Trackseerr library albums that still have missing tracks.
+
+        Trackseerr has no Lidarr-style Wanted/Missing list, so we scan its
+        library albums and report any album whose tracks are not all present
+        on disk.  Mirrors the shape of Lidarr wanted items so the UI tab works
+        for either backend.
+        """
+        saved = config_manager.get_config()
+        url = str(saved.get('trackseerr_url') or '').strip()
+        username = str(saved.get('trackseerr_username') or '').strip()
+        password = str(saved.get('trackseerr_password') or '')
+        if not url:
+            return {'success': False, 'error': 'Trackseerr URL is required'}
+        if not username or not password:
+            return {'success': False,
+                    'error': 'Trackseerr username and password are required'}
+        client = create_trackseerr_client(
+            url=url, feed_token='', username=username, password=password,
+            config_manager=config_manager)
+        login = client.login()
+        if not login.get('success'):
+            return login
+        try:
+            albums = client.get_library_albums_paginated() or []
+        except Exception as exc:
+            return {'success': False, 'error': str(exc)}
+        wanted = []
+        for album in albums or []:
+            if not isinstance(album, dict):
+                continue
+            album_id = album.get('id')
+            if album_id is None:
+                continue
+            try:
+                tracks = client.get_album_tracks(album_id) or []
+            except Exception:
+                continue
+            missing = sum(
+                1 for t in tracks or []
+                if isinstance(t, dict) and t.get('hasFile') is False)
+            if missing == 0:
+                continue
+            title = str(album.get('title') or album.get('albumTitle') or '')
+            artist = str(album.get('artist') or album.get('artistName') or '')
+            wanted.append({
+                'id': album_id,
+                'albumId': album_id,
+                'artistId': album.get('artistId'),
+                'artist': artist,
+                'title': title,
+                'albumType': str(album.get('albumType') or ''),
+                'secondaryTypes': [],
+                'releaseDate': str(album.get('releaseDate') or ''),
+                'missing': missing,
+                'monitored': True,
+                'label': '%s - %s' % (artist, title) if artist and title else
+                       (artist or title or 'Wanted album %s' % album_id),
+            })
+        return {'success': True, 'items': wanted}
+
     @app.route('/api/wanted', methods=['GET'])
     def get_wanted_items():
         if not wanted_search:
             return jsonify({'success': False, 'error': 'Wanted search unavailable'}), 404
+        # Follow the configured library manager: Trackseerr has its own
+        # library (no Lidarr-style Wanted/Missing list), Lidarr keeps the
+        # existing wanted_search behaviour.
+        if config_manager.resolve_library_manager() == 'trackseerr':
+            result = _get_trackseerr_wanted_items(config_manager)
+            if not result.get('success'):
+                return jsonify(result), 400
+            return jsonify(result)
         return jsonify({'success': True, 'items': wanted_search.get_wanted()})
 
     @app.route('/api/stale-torrents', methods=['GET'])
@@ -1211,7 +1280,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 or '\x00' in safe_name or '/' in safe_name or '\\' in safe_name):
             return jsonify({'success': False, 'error': 'Documentation file not found'}), 404
 
-        docs_root = Path('docs').resolve()
+        docs_root = Path(__file__).resolve().parents[1] / 'docs'
         # Only accept docs/guides when it resolves to a real child of docs/.
         # Otherwise a planted symlink could widen the allowed parents and turn
         # the docs endpoint into a read oracle for files outside the tree.
