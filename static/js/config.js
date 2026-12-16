@@ -252,6 +252,9 @@ async function loadConfiguration() {
             if (desc.key === 'quality') return;  // applied after presets are built
             loadField(desc, config, savedFlags);
         });
+        // Safety net: a blank/legacy backend value would leave the selector
+        // empty; default it to whichever backend is running and configured.
+        await defaultLibraryManagerIfUnset(config);
         updateQualityPresets();
         loadField(QUALITY_FIELD, config, savedFlags);
         CONFIG_FIELDS.forEach(wireConfigField);
@@ -315,6 +318,26 @@ function syncLibraryManagerUI() {
 
     const trackseerr = select.value === 'trackseerr';
     if (status) status.textContent = trackseerr ? 'Active: Trackseerr' : 'Active: Lidarr';
+}
+
+// Default a blank/legacy library-backend selector to whichever backend is
+// running and configured, so the Library tab never loads with an empty select.
+async function defaultLibraryManagerIfUnset(config) {
+    const select = document.getElementById('libraryManager');
+    if (!select) return;
+    const hasValid = select.value
+        && Array.from(select.options).some(option => option.value === select.value);
+    if (hasValid) return;
+    try {
+        const res = await fetch('/api/health');
+        const health = await res.json();
+        const pick = health.trackseerr_reachable ? 'trackseerr'
+            : (health.lidarr_reachable ? 'lidarr' : '');
+        if (pick) {
+            select.value = pick;
+            if (config) config.library_manager = pick;
+        }
+    } catch (e) { /* keep the current selection */ }
 }
 
 // Test the Trackseerr backend from its own tile.

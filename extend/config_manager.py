@@ -905,9 +905,13 @@ class ConfigManager:
         """
         if 'library_manager' in self._file_keys:
             value = str(self.config.get('library_manager') or '').strip().lower()
+            if value == 'trackseer':  # legacy pre-rename spelling
+                value = 'trackseerr'
             if value in ('lidarr', 'trackseerr'):
                 return value
         env_value = (os.environ.get('BLISSFUL_REQUEST_BACKEND') or '').strip().lower()
+        if env_value == 'trackseer':  # legacy pre-rename spelling
+            env_value = 'trackseerr'
         if env_value in ('lidarr', 'trackseerr'):
             return env_value
         return 'lidarr'

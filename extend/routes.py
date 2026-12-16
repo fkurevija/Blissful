@@ -274,6 +274,9 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         """Get current configuration"""
         config = config_manager.get_config()
         safe_config = config.copy()
+        # Surface the resolved backend so the UI selector always matches a
+        # known option, even when a legacy/invalid value is persisted.
+        safe_config['library_manager'] = config_manager.resolve_library_manager()
         if 'lidarr_api_key' in safe_config and safe_config['lidarr_api_key']:
             safe_config['lidarr_api_key'] = '***MASKED***'
         if 'jellyfin_api_key' in safe_config and safe_config['jellyfin_api_key']:
@@ -948,7 +951,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             if data is None:
                 return jsonify({'success': False, 'error': 'JSON object required'}), 400
             saved = config_manager.get_config()
-            manager = str(saved.get('library_manager') or 'lidarr').strip().lower()
+            manager = config_manager.resolve_library_manager()
             if manager == 'trackseerr':
                 url = str(saved.get('trackseerr_url') or '').strip()
                 username = str(saved.get('trackseerr_username') or '').strip()

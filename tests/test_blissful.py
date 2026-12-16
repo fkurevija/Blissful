@@ -164,6 +164,119 @@ def test_test_trackseerr_logs_in_and_stores_user_id(monkeypatch, tmp_path):
         assert cfg.get_config()['trackseerr_user_id'] == 42
 
 
+def test_resolve_library_manager_normalizes_legacy_trackseer(tmp_path, monkeypatch):
+    # Pre-rename deployments persisted the single-r "trackseer"; the resolver
+    # must still map it to the Trackseerr backend instead of falling through.
+    monkeypatch.delenv('BLISSFUL_REQUEST_BACKEND', raising=False)
+    legacy = tmp_path / 'legacy.json'
+    legacy.write_text(json.dumps({'library_manager': 'trackseer'}), encoding='utf-8')
+    cfg = ConfigManager(config_file=str(legacy))
+    assert cfg.resolve_library_manager() == 'trackseerr'
+
+    # A valid persisted value is returned unchanged.
+    ok = tmp_path / 'ok.json'
+    ok.write_text(json.dumps({'library_manager': 'lidarr'}), encoding='utf-8')
+    assert ConfigManager(config_file=str(ok)).resolve_library_manager() == 'lidarr'
+
+    # The env fallback is normalized too when nothing valid is persisted.
+    monkeypatch.setenv('BLISSFUL_REQUEST_BACKEND', 'trackseer')
+    empty = ConfigManager(config_file=str(tmp_path / 'missing.json'))
+    assert empty.resolve_library_manager() == 'trackseerr'
+
+
+def test_api_config_surfaces_resolved_library_manager(monkeypatch, tmp_path):
+    # The UI selector reads /api/config; it must always receive a value that
+    # matches a known option, even when a legacy spelling is persisted.
+    from flask import Flask
+    from extend.routes import register_routes
+
+    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', 'topsecret-topsecret-topsecret-topsecret')
+    monkeypatch.delenv('BLISSFUL_REQUEST_BACKEND', raising=False)
+    config_file = tmp_path / 'config.json'
+    config_file.write_text(json.dumps({'library_manager': 'trackseer'}), encoding='utf-8')
+    cfg = ConfigManager(config_file=str(config_file))
+    app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / 'templates'))
+    install_auth(app, cfg)
+
+    class Stub:
+        def __init__(self, *a, **k):
+            pass
+
+    register_routes(
+        app=app, config_manager=cfg, lidarr_client=Stub,
+        download_manager=Stub(), audio_converter=Stub(), source_manager=Stub(),
+        auth_manager=Stub(), request_manager=Stub(), album_manager=Stub(),
+        track_manager=Stub(), sources_api=Stub(), system_utils=Stub(),
+        job_manager=None,
+    )
+    headers = {'X-Blissful-Token': 'topsecret-topsecret-topsecret-topsecret'}
+    with app.test_client() as client:
+        resp = client.get('/api/config', headers=headers)
+        assert resp.status_code == 200
+        assert resp.get_json()['library_manager'] == 'trackseerr'
+
+
+def test_library_paths_routes_legacy_trackseerr_value(monkeypatch, tmp_path):
+    # A single-r persisted value must not misroute library paths to Lidarr.
+    from flask import Flask
+    from extend.routes import register_routes
+
+    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', 'topsecret-topsecret-topsecret-topsecret')
+    monkeypatch.delenv('BLISSFUL_REQUEST_BACKEND', raising=False)
+    config_file = tmp_path / 'config.json'
+    config_file.write_text(json.dumps({
+        'library_manager': 'trackseer',
+        'trackseerr_url': 'http://trackseerr:5250',
+        'trackseerr_username': 'admin',
+        'trackseerr_password': '***',
+    }), encoding='utf-8')
+    cfg = ConfigManager(config_file=str(config_file))
+    app = Flask(__name__, template_folder=str(Path(__file__).resolve().parents[1] / 'templates'))
+    install_auth(app, cfg)
+
+    class Stub:
+        def __init__(self, *a, **k):
+            pass
+
+    class FakeClient:
+        def login(self):
+            return {'success': True, 'user': {'id': 42, 'username': 'admin'}}
+
+        def test_connection(self):
+            return {'success': True, 'message': 'Connected'}
+
+        def get_root_folders(self):
+            raise RuntimeError('404')
+
+        def get_library_albums(self):
+            return [{'path': '/music/Artist/Album'}]
+
+    created = {}
+
+    def fake_create(**kwargs):
+        created['kwargs'] = kwargs
+        return FakeClient()
+
+    monkeypatch.setattr('extend.routes.create_trackseerr_client', fake_create)
+    register_routes(
+        app=app, config_manager=cfg, lidarr_client=Stub,
+        download_manager=Stub(), audio_converter=Stub(), source_manager=Stub(),
+        auth_manager=Stub(), request_manager=Stub(), album_manager=Stub(),
+        track_manager=Stub(), sources_api=Stub(), system_utils=Stub(),
+        job_manager=None,
+    )
+    headers = {'X-Blissful-Token': 'topsecret-topsecret-topsecret-topsecret'}
+    with app.test_client() as client:
+        resp = client.post('/api/library-paths', json={}, headers=headers)
+        assert resp.status_code == 200, resp.get_json()
+        data = resp.get_json()
+        assert data['success']
+        assert data['library_manager'] == 'trackseerr'
+        assert data['paths'] == [{'lidarr_path': '/music/Artist/Album',
+                                  'suggested_local_path': '/music/Artist/Album'}]
+        assert created['kwargs']['url'] == 'http://trackseerr:5250'
+
+
 def test_test_trackseerr_blank_password_uses_saved(monkeypatch, tmp_path):
     from flask import Flask
     from extend.routes import register_routes
