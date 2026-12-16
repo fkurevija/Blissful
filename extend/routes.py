@@ -81,6 +81,11 @@ def _normalize_root_folders(paths):
     return normalized
 
 
+# Docs root resolved relative to this module (the app package), not CWD,
+# so the endpoint works inside the container where CWD is /app/config
+# rather than /app. Tests may monkeypatch extend.routes.DOCS_ROOT.
+DOCS_ROOT = Path(__file__).resolve().parents[1] / 'docs'
+
 def register_routes(app, config_manager, request_client=None, download_manager=None,
                     audio_converter=None, source_manager=None, auth_manager=None,
                     request_manager=None, album_manager=None, track_manager=None,
@@ -1266,11 +1271,6 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         
         return response
     
-    # Docs root resolved relative to this module (the app package), not CWD,
-    # so the endpoint works inside the container where CWD is /app/config
-    # rather than /app. Tests may monkeypatch this to a temp stub docs tree.
-    DOCS_ROOT = Path(__file__).resolve().parents[1] / 'docs'
-
 
     # ==================== DOCUMENTATION ROUTES ====================
     
