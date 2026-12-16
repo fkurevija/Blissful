@@ -41,17 +41,22 @@ class SourceManager:
             extractors = []
             
             # Get all extractor classes from yt-dlp
-            from yt_dlp.extractor import _ALL_CLASSES
+            from yt_dlp.extractor import gen_extractor_classes
             
-            for extractor_class in _ALL_CLASSES:
+            for extractor_class in gen_extractor_classes():
                 try:
                     # Get extractor info
                     ie_key = getattr(extractor_class, 'IE_NAME', extractor_class.__name__)
 
                     # Spotify is a metadata provider only (SpotifyClient); its
                     # API does not serve audio and yt-dlp cannot download from it.
+                    # Skip by match pattern too, not just by name: a multi-service
+                    # extractor (KnownDRMIE) lists open.spotify.com in its _VALID_URL,
+                    # which would otherwise surface in a 'spotify' search.
+                    _valid_url = str(getattr(extractor_class, '_VALID_URL', '') or '')
                     if 'spotify' in str(ie_key).lower() or \
-                            'spotify' in extractor_class.__name__.lower():
+                            'spotify' in extractor_class.__name__.lower() or \
+                            'spotify' in _valid_url.lower():
                         continue
                     ie_desc = getattr(extractor_class, 'IE_DESC', None) or getattr(extractor_class, '_VALID_URL', 'No description')
                     
