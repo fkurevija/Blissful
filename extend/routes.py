@@ -1054,7 +1054,8 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         try:
             albums = client.get_library_albums_paginated(limit=100, max_pages=10) or []
         except Exception as exc:
-            return {'success': False, 'error': str(exc)}
+            logger.exception("Failed to load Trackseerr library albums for wanted scan")
+            return {'success': False, 'error': 'Could not load Trackseerr library albums'}
         wanted = []
         for album in albums or []:
             if not isinstance(album, dict):
@@ -1065,6 +1066,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             try:
                 tracks = client.get_album_tracks(album_id) or []
             except Exception:
+                logger.warning("Failed to load tracks for Trackseerr album %s, skipping", album_id)
                 continue
             missing = sum(
                 1 for t in tracks or []
@@ -1091,8 +1093,6 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
 
     @app.route('/api/wanted', methods=['GET'])
     def get_wanted_items():
-        if not wanted_search:
-            return jsonify({'success': False, 'error': 'Wanted search unavailable'}), 404
         # Follow the configured library manager: Trackseerr has its own
         # library (no Lidarr-style Wanted/Missing list), Lidarr keeps the
         # existing wanted_search behaviour.
@@ -1101,6 +1101,8 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             if not result.get('success'):
                 return jsonify(result), 400
             return jsonify(result)
+        if not wanted_search:
+            return jsonify({'success': False, 'error': 'Wanted search unavailable'}), 404
         return jsonify({'success': True, 'items': wanted_search.get_wanted()})
 
     @app.route('/api/stale-torrents', methods=['GET'])
