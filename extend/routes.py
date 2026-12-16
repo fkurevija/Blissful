@@ -1052,7 +1052,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         if not login.get('success'):
             return login
         try:
-            albums = client.get_library_albums_paginated() or []
+            albums = client.get_library_albums_paginated(limit=100, max_pages=10) or []
         except Exception as exc:
             return {'success': False, 'error': str(exc)}
         wanted = []
