@@ -1063,14 +1063,9 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             album_id = album.get('id')
             if album_id is None:
                 continue
-            try:
-                tracks = client.get_album_tracks(album_id) or []
-            except Exception:
-                logger.warning("Failed to load tracks for Trackseerr album %s, skipping", album_id)
-                continue
-            missing = sum(
-                1 for t in tracks or []
-                if isinstance(t, dict) and t.get('hasFile') is False)
+            # Trackseerr's library/albums response carries missing_track_count
+            # directly — no per-album track fetch needed.
+            missing = int(album.get('missing_track_count') or 0)
             if missing == 0:
                 continue
             title = str(album.get('title') or album.get('albumTitle') or '')
