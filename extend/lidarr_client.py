@@ -1,5 +1,6 @@
 import requests
 import logging
+import os
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -802,3 +803,30 @@ class LidarrClient:
         except Exception as exc:
             logger.error(f"Error deleting queue item {queue_id}: {exc}")
             return {'success': False, 'error': str(exc)}
+
+
+def _config_dict(config_manager) -> dict:
+    """Read the effective config, or an empty mapping when unavailable."""
+    if config_manager is None:
+        return {}
+    try:
+        return config_manager.get_config() or {}
+    except Exception:
+        return {}
+
+
+def create_lidarr_client(
+    url: Optional[str] = None,
+    api_key: Optional[str] = None,
+    config_manager=None,
+):
+    """Factory function to create a LidarrClient from config/environment.
+
+    Explicit arguments win, then the persisted config, then the environment.
+    """
+    cfg = _config_dict(config_manager)
+    if url is None:
+        url = cfg.get('lidarr_url') or os.environ.get('LIDARR_URL') or ''
+    if api_key is None:
+        api_key = cfg.get('lidarr_api_key') or os.environ.get('LIDARR_API_KEY') or ''
+    return LidarrClient(url, api_key)

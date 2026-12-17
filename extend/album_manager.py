@@ -26,7 +26,7 @@ class AlbumManager:
         """Initialise the album manager.
 
         ``library_client`` is the injected request client (a
-        ``LibraryClient``, a raw Lidarr/Trackseerr client, or a legacy class).
+        ``LibraryClient``, a raw Lidarr client, or a legacy class).
         It is never constructed from ``lidarr_url``/``lidarr_api_key`` here;
         the caller owns client lifetime/configuration.
         """
@@ -44,27 +44,6 @@ class AlbumManager:
     def _library_is_lidarr(self):
         """True for Lidarr (and legacy duck-typed clients with no backend)."""
         return getattr(self.library_client, 'backend', None) in (None, 'lidarr')
-
-    @staticmethod
-    def _trackseerr_duration_ms(value):
-        """Normalise a Trackseerr duration (seconds or milliseconds) to ms.
-
-        Trackseerr's library API reports seconds while Lidarr reports
-        milliseconds.  Values below 10000 are unambiguous in practice (10000s
-        is ~2.8 hours), so they are treated as seconds; larger values are
-        already milliseconds.
-        """
-        if value is None or value == '':
-            return None
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return None
-        if number <= 0:
-            return None
-        if number < 10000:
-            return int(number * 1000)
-        return int(number)
 
     @staticmethod
     def _is_enabled(config, key, default=True):
@@ -93,8 +72,7 @@ class AlbumManager:
     def _album_info_result(self, album_data, album_id):
         """Normalise a library album payload into the album-info response.
 
-        Lidarr and Trackseerr share the basic field names.  The artist path is
-        the one field Trackseerr may not expose; a missing path there is a
+        The artist field is the one required field; a missing path there is a
         clear failure rather than an empty/silent target path.
         """
         artist = album_data.get('artist')
@@ -114,14 +92,6 @@ class AlbumManager:
             or album_data.get('artistPath')
             or ''
         )
-        backend = getattr(self.library_client, 'backend', None)
-        if not artist_path and backend == 'trackseerr':
-            return {
-                'success': False,
-                'error': ('Trackseerr album data has no artist path; '
-                          'cannot determine the target folder'),
-            }
-
         stats = album_data.get('statistics')
         if not isinstance(stats, dict):
             stats = {}
@@ -130,10 +100,6 @@ class AlbumManager:
             track_count = album_data.get('trackCount')
         if track_count is None:
             track_count = 0
-            if backend == 'trackseerr':
-                logger.warning(
-                    "Trackseerr album %s has no trackCount/statistics", album_id
-                )
 
         return {
             'success': True,
@@ -152,7 +118,7 @@ class AlbumManager:
         Fetch album information from the configured library backend
 
         Args:
-            album_id: The foreign album ID (GUID) from Lidarr/Trackseerr URL
+            album_id: The foreign album ID (GUID) from the library
 
         Returns:
             dict: Album information including title, artist, path
@@ -337,14 +303,13 @@ class AlbumManager:
             config = self.config_manager.get_config()
 
             # Fetch album-level release date and per-track durations from the
-            # configured library backend (Lidarr or Trackseerr). The userscript
-            # does not send an expected duration, so resolve one by track number
-            # when the caller omits it — otherwise the length check is skipped
-            # and a full-album result can pass as a single track.
+            # library backend. The userscript does not send an expected
+            # duration, so resolve one by track number when the caller omits
+            # it — otherwise the length check is skipped and a full-album
+            # result can pass as a single track.
             album_release_date = None
             duration_by_track = {}    # str(trackNumber) -> seconds
             duration_by_medium = {}   # (str(mediumNumber), str(trackNumber)) -> seconds
-            backend = getattr(self.library_client, 'backend', None)
             if album_id:
                 try:
                     # album_id may be a MusicBrainz UUID; resolve to the numeric
@@ -357,25 +322,7 @@ class AlbumManager:
                             album_info.get('lidarrAlbumId')
                             if album_info and album_info.get('success') else None
                         )
-                        if not album_id_int and backend == 'trackseerr':
-                            return {
-                                'success': False,
-                                'error': (f'Trackseerr could not resolve album '
-                                          f'{album_id} to an album id'),
-                                'total_tracks': len(tracks),
-                                'completed_tracks': 0,
-                                'tracks': [],
-                            }
                     if not album_id_int:
-                        if backend == 'trackseerr':
-                            return {
-                                'success': False,
-                                'error': (f'Album {album_id} has no numeric '
-                                          f'Trackseerr album id'),
-                                'total_tracks': len(tracks),
-                                'completed_tracks': 0,
-                                'tracks': [],
-                            }
                         raise ValueError(f"Album {album_id} has no numeric Lidarr id")
 
                     album_data = call_library(
@@ -389,14 +336,10 @@ class AlbumManager:
                         self.library_client, 'get_album_tracks',
                         album_id_int) or [])
                     for _lt in library_tracks:
-                        if backend == 'trackseerr':
-                            _dur_ms = self._trackseerr_duration_ms(
-                                _lt.get('duration'))
-                        else:
-                            try:
-                                _dur_ms = float(_lt.get('duration') or 0)
-                            except (TypeError, ValueError):
-                                _dur_ms = 0.0
+                        try:
+                            _dur_ms = float(_lt.get('duration') or 0)
+                        except (TypeError, ValueError):
+                            _dur_ms = 0.0
                         _dur = _dur_ms / 1000.0
                         if _dur <= 0:
                             continue
@@ -409,45 +352,7 @@ class AlbumManager:
                     logger.debug(
                         "Could not fetch album metadata from library backend",
                         exc_info=True)
-                    if backend == 'trackseerr':
-                        return {
-                            'success': False,
-                            'error': (f'Trackseerr could not provide album '
-                                      f'metadata for album {album_id}: {exc}'),
-                            'total_tracks': len(tracks),
-                            'completed_tracks': 0,
-                            'tracks': [],
-                        }
-
-            # Trackseerr has no Lidarr statistics/album-metadata fallback: if a
-            # track has no usable duration and the library did not supply one,
-            # refuse instead of downloading blind.
-            if backend == 'trackseerr' and album_id:
-                unresolved = []
-                for _track in tracks:
-                    if self._duration_seconds(_track.get('duration')) is not None:
-                        continue
-                    _tn = str(_track.get('trackNumber')
-                              or _track.get('track_number'))
-                    _mn = str(_track.get('mediumNumber')
-                              or _track.get('discNumber') or 1)
-                    if (duration_by_track.get(_tn)
-                            or duration_by_medium.get((_mn, _tn))):
-                        continue
-                    unresolved.append(_track)
-                if unresolved:
-                    titles = ', '.join(
-                        str(t.get('title') or '?') for t in unresolved[:5])
-                    return {
-                        'success': False,
-                        'error': ('Trackseerr did not provide expected durations '
-                                  f'for {len(unresolved)} track(s) ({titles}); '
-                                  'refusing to download without length validation'),
-                        'total_tracks': len(tracks),
-                        'completed_tracks': 0,
-                        'tracks': [],
-                    }
-
+                    raise
 
             pending = list(tracks)
             completed = []
@@ -651,18 +556,6 @@ class AlbumManager:
                                             "Could not copy completed download to Music library %s: %s",
                                             library_path, e
                                         )
-                                else:
-                                    # Trackseerr has no Lidarr watch folder or
-                                    # ManualImport path. Leave the file in the
-                                    # download area and report it instead of
-                                    # copying it to a Lidarr-only path.
-                                    warning = (
-                                        "Trackseerr mode: no target path was supplied; "
-                                        f"file left in {download_path} for manual import"
-                                    )
-                                    track_result['warning'] = warning
-                                    results.setdefault('warnings', []).append(warning)
-                                    logger.warning(warning)
 
                             results['successful'] += 1
                             results['completed_tracks'] += 1

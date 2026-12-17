@@ -15,29 +15,17 @@ class RequestManager:
 
     def __init__(self, config_manager, client):
         self.config_manager = config_manager
-        # A LibraryClient facade (Lidarr or Trackseerr). Accepting a bare
-        # LidarrClient/TrackseerrClient keeps older call sites working; the
-        # facade is built once, never per request.
-        self.client = as_library_client(
-            client, self._trackseerr_user_id()
-        )
-
-    def _trackseerr_user_id(self):
-        resolver = getattr(self.config_manager, 'resolve_trackseerr_user_id', None)
-        if callable(resolver):
-            return resolver()
-        return self.config_manager.get_setting('trackseerr_user_id') or None
+        # LibraryClient facade (Lidarr); built once, never per request. A bare
+        # LidarrClient is wrapped for callers that still pass one.
+        self.client = as_library_client(client)
 
     def _backend(self) -> str:
-        return getattr(self.client, 'backend', 'lidarr')
+        return 'lidarr'
 
     def _require_backend(self):
-        """Return (config, None) or (None, error) for the active backend."""
+        """Return (config, None) or (None, error) for Lidarr."""
         config = self.config_manager.get_config()
-        if self._backend() == 'trackseerr':
-            if not config.get('trackseerr_url'):
-                return None, 'Trackseerr not configured'
-        elif not config.get('lidarr_url') or not config.get('lidarr_api_key'):
+        if not config.get('lidarr_url') or not config.get('lidarr_api_key'):
             return None, 'Lidarr not configured'
         return config, None
 
@@ -54,7 +42,7 @@ class RequestManager:
             return {
                 'success': True,
                 'enabled': config.get('enable_requests', False),
-                'library_manager': self._backend(),
+                'library_manager': 'lidarr',
                 'jellyfin': {
                     'enabled': config.get('enable_jellyfin', False),
                     'url': config.get('jellyfin_url', '')
