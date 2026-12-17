@@ -469,43 +469,6 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                     if t.get('hasFile') and norm(t.get('title'))
                     and t.get('trackNumber') is not None
                 }
-                # Tracks Lidarr already owns in its download queue
-                # (downloading, importing, waiting to import, import failed,
-                # etc.). Blissful must not re-download these — Lidarr will
-                # import them on its own.
-                ACTIVE_DOWNLOAD_STATES = {
-                    'downloading', 'importing', 'waiting to import',
-                    'import failed', 'stalled', 'queued', 'downloaded',
-                }
-                queue_owned_ids = {
-                    str(t.get('id')) for t in lidarr_tracks
-                    if not t.get('hasFile') and t.get('id') is not None
-                    and (
-                        t.get('downloadId') is not None
-                        or t.get('trackedDownloadState')
-                        in ACTIVE_DOWNLOAD_STATES
-                    )
-                }
-                queue_owned_titles = {
-                    norm(t.get('title')) for t in lidarr_tracks
-                    if not t.get('hasFile') and norm(t.get('title'))
-                    and (
-                        t.get('downloadId') is not None
-                        or t.get('trackedDownloadState')
-                        in ACTIVE_DOWNLOAD_STATES
-                    )
-                }
-                queue_owned_numbered = {
-                    (norm(t.get('title')), str(t.get('trackNumber')))
-                    for t in lidarr_tracks
-                    if not t.get('hasFile') and norm(t.get('title'))
-                    and t.get('trackNumber') is not None
-                    and (
-                        t.get('downloadId') is not None
-                        or t.get('trackedDownloadState')
-                        in ACTIVE_DOWNLOAD_STATES
-                    )
-                }
                 all_titles = [norm(t.get('title')) for t in lidarr_tracks
                               if norm(t.get('title'))]
                 unique_titles = {title for title in all_titles
@@ -514,25 +477,10 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 def already_imported(track):
                     if not isinstance(track, dict):
                         return False
+                    if track.get('hasFile') is False:
+                        return False
                     if track.get('hasFile') is True:
                         return True
-                    if track.get('hasFile') is False:
-                        # Lidarr hasn't imported the file yet, but may already
-                        # be handling it via its download queue. Don't
-                        # re-download what Lidarr owns.
-                        ids = [track.get('id'), track.get('trackId')]
-                        if any(value is not None and str(value) in queue_owned_ids
-                               for value in ids):
-                            return True
-                        title = norm(track.get('title'))
-                        if title and track.get('trackNumber') is not None:
-                            if (title, str(track.get('trackNumber'))) \
-                                    in queue_owned_numbered:
-                                return True
-                        if title and title in queue_owned_titles:
-                            return True
-                        return False
-                    # hasFile is None/absent — fall through to ID/title match
                     ids = [track.get('id'), track.get('trackId')]
                     if any(value is not None and str(value) in existing_ids
                            for value in ids):
