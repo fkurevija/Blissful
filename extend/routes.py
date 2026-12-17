@@ -892,12 +892,16 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
     def get_wanted_items():
         if not wanted_search:
             return jsonify({'success': False, 'error': 'Wanted search unavailable'}), 404
+        if wanted_search._get_client() is None:
+            return jsonify({'success': False, 'error': 'Lidarr client unavailable'}), 503
         return jsonify({'success': True, 'items': wanted_search.get_wanted()})
 
     @app.route('/api/stale-torrents', methods=['GET'])
     def get_stale_torrents():
         if not wanted_search:
             return jsonify({'success': False, 'error': 'Wanted search unavailable'}), 404
+        if wanted_search._get_client() is None:
+            return jsonify({'success': False, 'error': 'Lidarr client unavailable'}), 503
         return jsonify({'success': True, 'items': wanted_search.get_stale()})
 
     @app.route('/api/wanted/search', methods=['POST'])
