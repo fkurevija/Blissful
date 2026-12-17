@@ -445,36 +445,40 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         def norm(value):
             return ' '.join(str(value or '').strip().lower().split())
 
-        # Check if Lidarr already has this album in its download queue
-        # (downloading, importing, waiting, stalled, etc.). If so, don't
-        # re-download via Blissful - Lidarr will import it on its own.
+        # Check if Lidarr already has this album in its download queue.
+        # If so, don't re-download via Blissful - Lidarr will import it
+        # on its own. Skip only statuses that mean Lidarr is actively
+        # handling the item; 'import failed'/'stalled' mean human
+        # intervention is needed, so we fall through and let Blissful
+        # attempt its own download rather than silently stalling.
+        ACTIVE_QUEUE_STATUSES = {
+            'downloading', 'importing', 'waiting to import',
+            'queued', 'downloaded',
+        }
         if album_id and request_client is not None:
             try:
                 queue_records = request_client.get_all_queue_records()
                 if isinstance(queue_records, list):
+                    req_artist = norm(data.get('artist', ''))
+                    req_title = norm(data.get('album', ''))
                     for q in queue_records:
                         if not isinstance(q, dict):
                             continue
                         status = str(q.get('status', '')).lower()
-                        if status not in {
-                            'downloading', 'importing', 'waiting to import',
-                            'import failed', 'stalled', 'queued', 'downloaded',
-                        }:
+                        if status not in ACTIVE_QUEUE_STATUSES:
                             continue
                         q_album_id = q.get('albumId')
-                        if q_album_id is not None and str(q_album_id) == str(album_id):
-                            return jsonify({
-                                'success': True,
-                                'queued': False,
-                                'tracks_queued': 0,
-                                'skipped_existing': len(tracks),
-                                'message': 'Album already in Lidarr download queue',
-                            }), 200
                         q_artist = norm(q.get('artist', ''))
                         q_title = norm(q.get('title', ''))
-                        if q_artist and q_title:
-                            if (q_artist == norm(data.get('artist', ''))
-                                    and q_title == norm(data.get('album', ''))):
+                        # Exact albumId match: skip only if artist/title
+                        # also agree (or are absent on the queue record).
+                        # Prevents a spoofed album_id from skipping the
+                        # wrong album.
+                        if q_album_id is not None \
+                                and str(q_album_id) == str(album_id):
+                            if not q_artist or not q_title \
+                                    or (q_artist == req_artist
+                                        and q_title == req_title):
                                 return jsonify({
                                     'success': True,
                                     'queued': False,
@@ -482,9 +486,23 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                                     'skipped_existing': len(tracks),
                                     'message': 'Album already in Lidarr download queue',
                                 }), 200
+                        # Fuzzy match by artist+title when albumId is absent
+                        # or doesn't match.
+                        if (q_artist and q_title and req_artist and req_title
+                                and q_artist == req_artist
+                                and q_title == req_title):
+                            return jsonify({
+                                'success': True,
+                                'queued': False,
+                                'tracks_queued': 0,
+                                'skipped_existing': len(tracks),
+                                'message': 'Album already in Lidarr download queue',
+                            }), 200
             except Exception as exc:
+                safe_album_id = str(album_id).replace('\n', '\\n').replace('\r', '\\r')
                 logger.warning(
-                    'Cannot check Lidarr queue for album %s: %s', album_id, exc)
+                    'Cannot check Lidarr queue for album %s: %s',
+                    safe_album_id, exc)
                 # Fail open: proceed with download if queue check fails
 
         skipped_existing = 0

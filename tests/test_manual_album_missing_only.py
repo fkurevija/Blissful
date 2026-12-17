@@ -23,6 +23,14 @@ class Stub:
     def __init__(self, *args, **kwargs):
         pass
 
+    def get_all_queue_records(self):
+        return []
+
+    def __getattr__(self, name):
+        def _noop(*a, **k):
+            return None
+        return _noop
+
 
 def _app(tmp_path, jobs, album_tracks=None, raise_lookup=False):
     class Albums:
