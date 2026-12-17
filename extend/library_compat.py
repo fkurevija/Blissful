@@ -75,8 +75,9 @@ class LibraryFacade(LibraryClient):
 
     def __init__(self, client: Any):
         if isinstance(client, LibraryClient):
-            # Preserve the inner client without re-wrapping.
-            self.client = client.client
+            # Preserve the inner client without re-wrapping, but still run
+            # LibraryClient.__init__() so self.backend is always set.
+            super().__init__(client.client)
         else:
             super().__init__(client)
 

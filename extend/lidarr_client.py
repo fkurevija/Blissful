@@ -203,34 +203,55 @@ class LidarrClient:
             logger.error(f"Error getting naming config: {e}")
             return None
 
-    def get_missing_tracks(self, artist_id: Optional[int] = None) -> List[Dict]:
+    def get_missing_tracks(self, artist_id: Optional[int] = None,
+                           page: int = 1, page_size: int = 200) -> List[Dict]:
         """
         Get missing tracks, optionally filtered by artist
-        
+
+        Paginates ``GET /api/v1/wanted/missing`` (``page``/``pageSize``)
+        until every record is collected, mirroring :meth:`get_wanted_missing`.
+
         Args:
             artist_id: Optional artist ID to filter by
-            
+            page: Starting page number (1-based)
+            page_size: Records per page
+
         Returns:
             List of missing track data
         """
         try:
-            params = {'monitored': 'true'}
-            if artist_id:
-                params['artistId'] = artist_id
-            
-            response = requests.get(
-                f"{self.url}/api/v1/wanted/missing",
-                headers=self.headers,
-                params=params,
-                timeout=10
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                return data.get('records', [])
-            else:
-                logger.error(f"Failed to get missing tracks: {response.status_code}")
-                return []
+            records = []
+            current_page = page
+            while True:
+                params = {
+                    'monitored': 'true',
+                    'page': current_page,
+                    'pageSize': page_size,
+                    'sortKey': 'releaseDate',
+                    'sortDirection': 'descending',
+                }
+                if artist_id:
+                    params['artistId'] = artist_id
+
+                response = requests.get(
+                    f"{self.url}/api/v1/wanted/missing",
+                    headers=self.headers,
+                    params=params,
+                    timeout=10
+                )
+
+                if response.status_code == 200:
+                    data = response.json()
+                    page_records = data.get('records', [])
+                    records.extend(page_records)
+                    total_records = data.get('totalRecords', 0)
+                    if not page_records or current_page * page_size >= total_records:
+                        break
+                    current_page += 1
+                else:
+                    logger.error(f"Failed to get missing tracks: {response.status_code}")
+                    return []
+            return records
         except Exception as e:
             logger.error(f"Error getting missing tracks: {e}")
             return []

@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 # Import configuration and managers from extend folder
 from extend.config_manager import ConfigManager
-from extend.lidarr_client import create_lidarr_client
+from extend.lidarr_client import LidarrClient, create_lidarr_client
 from extend.library_client import LibraryClient
 from extend.download_manager import DownloadManager
 from extend.audio_converter import AudioConverter
@@ -150,11 +150,12 @@ job_manager = JobManager(config_manager, album_manager,
                          storage_path='/app/downloads/jobs.json')
 failed_track_cache = FailedTrackCache(storage_path='config/failed_tracks.json')
 # Failed-import retry and wanted search act on Lidarr's queue, so they keep a
-# Lidarr client.
-queue_client = create_lidarr_client(config_manager=config_manager)
-failed_imports = FailedImportsRetry(config_manager, queue_client,
+# Lidarr client. Pass the class (not an instance) so _get_client() reads the
+# current lidarr_url/lidarr_api_key from config on first use, picking up
+# credentials configured after startup via the web UI or env vars.
+failed_imports = FailedImportsRetry(config_manager, LidarrClient,
                                     download_manager, album_manager, job_manager)
-wanted_search = WantedSearchService(config_manager, queue_client,
+wanted_search = WantedSearchService(config_manager, LidarrClient,
                                     gapfill=failed_imports,
                                     job_manager=job_manager,
                                     failed_track_cache=failed_track_cache)
@@ -261,7 +262,7 @@ if __name__ == '__main__':
         from extend.failed_imports import FailedImportsRetry
         job_manager.start_worker()
         recovery = FailedImportsRetry(
-            config_manager, queue_client, download_manager, album_manager,
+            config_manager, LidarrClient, download_manager, album_manager,
             job_manager, state_path=args.state_path,
             host_prefix=args.host_prefix or None
         )
