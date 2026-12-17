@@ -878,7 +878,11 @@ class JobManager:
                                                     and all(
                                                         t.get('hasFile')
                                                         for t in pre_tracks))
-                                            except Exception:
+                                            except Exception as exc:
+                                                logger.warning(
+                                                    "Pre-import check failed for "
+                                                    "album %s after job %s: %s",
+                                                    album_id, job['id'], exc)
                                                 skip_import = False
                                             if skip_import:
                                                 logger.info(
