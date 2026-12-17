@@ -23,6 +23,14 @@ class Stub:
     def __init__(self, *args, **kwargs):
         pass
 
+    def get_all_queue_records(self):
+        return []
+
+    def __getattr__(self, name):
+        def _noop(*a, **k):
+            return None
+        return _noop
+
 
 def _app(tmp_path, jobs, album_tracks=None, raise_lookup=False):
     class Albums:
@@ -33,11 +41,12 @@ def _app(tmp_path, jobs, album_tracks=None, raise_lookup=False):
 
     app = Flask(__name__)
     register_routes(
-        app=app, config_manager=Config(), lidarr_client=Stub,
+        app=app, config_manager=Config(), lidarr_client=Stub(),
         download_manager=Stub(), audio_converter=Stub(),
         source_manager=Stub(), auth_manager=Stub(), request_manager=Stub(),
-        album_manager=Albums(), track_manager=Stub(), sources_api=Stub(),
-        system_utils=Stub(), job_manager=jobs, wanted_search=None,
+        album_manager=Albums(), track_manager=Stub(),
+        sources_api=Stub(), system_utils=Stub(), job_manager=jobs,
+        wanted_search=None,
     )
     return app
 
