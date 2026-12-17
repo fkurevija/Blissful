@@ -865,54 +865,76 @@ class JobManager:
                                                 "cannot trigger rescan/import for "
                                                 "album %s", album_id)
                                         else:
-                                            # First rescan to detect new files
-                                            rescan_ok = lidarr_client.rescan_album(int(album_id_int))
-                                            logger.info(
-                                                "Triggered Lidarr rescan for "
-                                                "album %s after job %s: %s",
-                                                album_id, job['id'], rescan_ok)
-                                            # Compute download folder path so
-                                            # Lidarr knows where to find the
-                                            # completed download for import.
-                                            download_manager = getattr(
-                                                self.album_manager, 'download_manager', None
-                                            )
-                                            download_folder = None
-                                            if download_manager:
-                                                safe_artist = download_manager._sanitize_filename(
-                                                    payload.get('artist', ''))
-                                                safe_album = download_manager._sanitize_filename(
-                                                    payload.get('album', ''))
-                                                download_folder = (
-                                                    f"/downloads/{safe_artist}/{safe_album}/"
+                                            # Pre-check: if Lidarr already imported all
+                                            # tracks on its own (e.g. its own torrent
+                                            # finished while Blissful was downloading),
+                                            # skip rescan/import to avoid duplicate
+                                            # files on disk.
+                                            try:
+                                                pre_tracks = lidarr_client.get_album_tracks(
+                                                    int(album_id_int))
+                                                skip_import = bool(
+                                                    pre_tracks
+                                                    and all(
+                                                        t.get('hasFile')
+                                                        for t in pre_tracks))
+                                            except Exception:
+                                                skip_import = False
+                                            if skip_import:
+                                                logger.info(
+                                                    "Skipping Lidarr rescan/import "
+                                                    "for album %s after job %s: "
+                                                    "all tracks already haveFile=true",
+                                                    album_id, job['id'])
+                                            if not skip_import:
+                                                # First rescan to detect new files
+                                                rescan_ok = lidarr_client.rescan_album(int(album_id_int))
+                                                logger.info(
+                                                    "Triggered Lidarr rescan for "
+                                                    "album %s after job %s: %s",
+                                                    album_id, job['id'], rescan_ok)
+                                                # Compute download folder path so
+                                                # Lidarr knows where to find the
+                                                # completed download for import.
+                                                download_manager = getattr(
+                                                    self.album_manager, 'download_manager', None
                                                 )
-                                            # Then trigger manual import to
-                                            # bring the downloaded file into
-                                            # Lidarr's library
-                                            import_ok = lidarr_client.manual_import_album(
-                                                int(album_id_int),
-                                                folder=download_folder)
-                                            logger.info(
-                                                "Triggered manual import for "
-                                                "album %s after job %s: %s",
-                                                album_id, job['id'], import_ok)
-                                            # Verify the import actually
-                                            # completed (Lidarr's ManualImport
-                                            # can return 200 but fail internally
-                                            # with NullReferenceException).
-                                            # Wait briefly for async command.
-                                            time.sleep(5)
-                                            tracks = lidarr_client.get_album_tracks(
-                                                int(album_id_int))
-                                            all_imported = all(
-                                                t.get('hasFile') for t in tracks
-                                            ) if tracks else False
-                                            if not all_imported:
-                                                # Automated workaround for Lidarr's
-                                                # broken ManualImport (NRE in v3.1.6.5079):
-                                                # write missing TrackFiles rows directly
-                                                # to Lidarr's SQLite DB.
-                                                healed = self.heal_import(
+                                                download_folder = None
+                                                if download_manager:
+                                                    safe_artist = download_manager._sanitize_filename(
+                                                        payload.get('artist', ''))
+                                                    safe_album = download_manager._sanitize_filename(
+                                                        payload.get('album', ''))
+                                                    download_folder = (
+                                                        f"/downloads/{safe_artist}/{safe_album}/"
+                                                    )
+                                                # Then trigger manual import to
+                                                # bring the downloaded file into
+                                                # Lidarr's library
+                                                import_ok = lidarr_client.manual_import_album(
+                                                    int(album_id_int),
+                                                    folder=download_folder)
+                                                logger.info(
+                                                    "Triggered manual import for "
+                                                    "album %s after job %s: %s",
+                                                    album_id, job['id'], import_ok)
+                                                # Verify the import actually
+                                                # completed (Lidarr's ManualImport
+                                                # can return 200 but fail internally
+                                                # with NullReferenceException).
+                                                # Wait briefly for async command.
+                                                time.sleep(5)
+                                                tracks = lidarr_client.get_album_tracks(
+                                                    int(album_id_int))
+                                                all_imported = all(
+                                                    t.get('hasFile') for t in tracks
+                                                ) if tracks else False
+                                                if not all_imported:
+                                                    # Automated workaround for Lidarr's
+                                                    # broken ManualImport (NRE in v3.1.6.5079):
+                                                    # write missing TrackFiles rows directly
+                                                    # to Lidarr's SQLite DB.
+                                                    healed = self.heal_import(
                                                     lidarr_client,
                                                     int(album_id_int),
                                                     payload,
