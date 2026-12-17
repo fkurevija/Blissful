@@ -153,10 +153,6 @@ class ConfigManager:
         return {
             'lidarr_url': '',
             'lidarr_api_key': '',
-            # Library backend. Blissful is Lidarr-only; the key is kept so
-            # persisted configs that saved it still load, but it always
-            # resolves to 'lidarr'.
-            'library_manager': 'lidarr',
             'ca_bundle': '',
             'output_format': 'mp3',
             'quality': '320k',
@@ -854,12 +850,3 @@ class ConfigManager:
             Setting value
         """
         return self.config.get(key, default)
-
-    def resolve_library_manager(self) -> str:
-        """Return the active library backend.
-
-        Blissful is Lidarr-only: the persisted ``library_manager`` switch and
-        the ``BLISSFUL_REQUEST_BACKEND`` fallback existed for the removed
-        Trackseerr backend, so this always resolves to ``lidarr``.
-        """
-        return 'lidarr'

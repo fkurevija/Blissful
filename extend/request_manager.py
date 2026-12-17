@@ -42,7 +42,6 @@ class RequestManager:
             return {
                 'success': True,
                 'enabled': config.get('enable_requests', False),
-                'library_manager': 'lidarr',
                 'jellyfin': {
                     'enabled': config.get('enable_jellyfin', False),
                     'url': config.get('jellyfin_url', '')

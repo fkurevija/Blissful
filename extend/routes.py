@@ -261,9 +261,6 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         """Get current configuration"""
         config = config_manager.get_config()
         safe_config = config.copy()
-        # Surface the resolved backend so the UI selector always matches a
-        # known option, even when a legacy/invalid value is persisted.
-        safe_config['library_manager'] = config_manager.resolve_library_manager()
         # Pattern-based secret masking: mask ANY key whose name looks
         # secret-like rather than a fixed allowlist. A legacy or misspelled
         # key (e.g. the old single-r trackseer_password) would otherwise
@@ -883,7 +880,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 return jsonify(status), 400
             paths = _normalize_root_folders(client.get_root_folders())
             if paths:
-                return jsonify({'success': True, 'paths': paths, 'library_manager': 'lidarr'})
+                return jsonify({'success': True, 'paths': paths})
             return jsonify({'success': False, 'error': 'No root folders found in Lidarr'})
         except Exception:
             logger.exception("Error getting library paths")
