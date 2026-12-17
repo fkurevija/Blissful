@@ -216,3 +216,99 @@ def test_download_album_queue_check_skipped_without_request_client(tmp_path, job
             '/api/download-album', json=_payload([{'title': 'Enter Sandman'}]))
 
     assert response.status_code == 202
+
+
+# ------------------------------------------------------------------ pre-import check (job processing)
+
+def test_job_processing_skips_import_when_lidarr_already_has_files(tmp_path):
+    """Blissful must not rescan/import into Lidarr when all tracks already
+    haveFile=true — Lidarr's own torrent may have finished while Blissful
+    was downloading the same album."""
+    from unittest.mock import Mock
+
+    lidarr_client = Mock()
+    lidarr_client.get_album_tracks.return_value = [
+        {'hasFile': True}, {'hasFile': True}
+    ]
+
+    wanted_search = Mock()
+    wanted_search._get_client.return_value = lidarr_client
+
+    album_manager = Mock()
+    album_manager.download_album.return_value = {
+        'success': True, 'completed_tracks': 2, 'total_tracks': 2,
+        'successful': 2, 'failed': 0, 'rounds': 1,
+    }
+
+    config = Mock()
+    config.get_setting.return_value = None
+    jm = JobManager(config, album_manager,
+                    storage_path=str(tmp_path / 'jobs.json'),
+                    wanted_search=wanted_search)
+
+    job = {
+        'id': 'test-job-skip',
+        'kind': 'album',
+        'status': 'pending',
+        'payload': {
+            'artist': 'Test Artist', 'album': 'Test Album',
+            'album_id': 42,
+            'tracks': [{'title': 'Track 1'}, {'title': 'Track 2'}],
+            'target_path': '',
+        },
+        'progress_total': 2,
+    }
+    jm.jobs = [job]
+    jm._process(job)
+
+    lidarr_client.rescan_album.assert_not_called()
+    lidarr_client.manual_import_album.assert_not_called()
+
+
+def test_job_processing_imports_when_lidarr_missing_files(tmp_path):
+    """When not all tracks haveFile, Blissful should still trigger
+    Lidarr rescan + manual import."""
+    from unittest.mock import Mock
+    from unittest.mock import patch
+
+    lidarr_client = Mock()
+    lidarr_client.get_album_tracks.return_value = [
+        {'hasFile': True}, {'hasFile': False},
+    ]
+    lidarr_client.rescan_album.return_value = True
+    lidarr_client.manual_import_album.return_value = True
+
+    wanted_search = Mock()
+    wanted_search._get_client.return_value = lidarr_client
+
+    album_manager = Mock()
+    album_manager.download_album.return_value = {
+        'success': True, 'completed_tracks': 2, 'total_tracks': 2,
+        'successful': 2, 'failed': 0, 'rounds': 1,
+    }
+
+    config = Mock()
+    config.get_setting.return_value = None
+    jm = JobManager(config, album_manager,
+                    storage_path=str(tmp_path / 'jobs.json'),
+                    wanted_search=wanted_search)
+
+    job = {
+        'id': 'test-job-import',
+        'kind': 'album',
+        'status': 'pending',
+        'payload': {
+            'artist': 'Test Artist', 'album': 'Test Album',
+            'album_id': 42,
+            'tracks': [{'title': 'Track 1'}, {'title': 'Track 2'}],
+            'target_path': '',
+        },
+        'progress_total': 2,
+    }
+    jm.jobs = [job]
+
+    with patch('extend.job_manager.time.sleep'):
+        jm._process(job)
+
+    lidarr_client.rescan_album.assert_called_once_with(42)
+    lidarr_client.manual_import_album.assert_called_once()
