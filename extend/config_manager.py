@@ -202,6 +202,8 @@ class ConfigManager:
             'meta_tronome_url': '',
             'meta_tronome_urls': '',
             'meta_tronome_allowed_hosts': '',
+            # Lidarr URL allowlist for /api/test-lidarr when auth is disabled.
+            'lidarr_allowed_hosts': '',
             # Optional API token. Off by default; enable when exposing Blissful
             # beyond a trusted LAN/VPN. BLISSFUL_AUTH_TOKEN env wins.
             'auth_token': '',
