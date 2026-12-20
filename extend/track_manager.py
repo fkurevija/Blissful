@@ -15,6 +15,8 @@ except ImportError:  # pragma: no cover - supports direct module import
 
 from extend.library_client import as_library_client
 
+from extend.music_library import copy_to_music_library
+
 logger = logging.getLogger(__name__)
 
 
@@ -319,11 +321,7 @@ class TrackManager:
             # Also place a copy in the Music library path so the library rescan
             # can detect it. ManualImport is broken in Lidarr v3.1.6.5079
             # (NullReferenceException), so rescan_album is the reliable path.
-            library_path = f"{artist_path}/{safe_album}/{filename}"
-            library_target = Path(library_path)
-            library_target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(str(target), str(library_target))
-            logger.info(f"Copied file to library path: {library_path}")
+            copy_to_music_library(target, safe_artist, safe_album, filename)
 
             return final_path
 

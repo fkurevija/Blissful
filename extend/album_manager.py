@@ -5,7 +5,6 @@ Handles album information, tracks, and bulk album downloads
 
 import logging
 import random
-import shutil
 import time
 from pathlib import Path
 
@@ -14,6 +13,8 @@ from extend.library_compat import (
     call_library,
     resolve_library_client,
 )
+
+from extend.music_library import copy_to_music_library
 
 logger = logging.getLogger(__name__)
 
@@ -543,19 +544,9 @@ class AlbumManager:
                                     # ROADMAP: remove this /media/Music copy (and the matching
                                     # job_manager.heal_import import) and go back to triggering
                                     # ManualImport once Lidarr fixes the ManualImport bug.
-                                    library_path = f"/media/Music/{safe_artist}/{safe_album_name}/{download_filename}"
-                                    library_target = Path(library_path)
-                                    library_target.parent.mkdir(parents=True, exist_ok=True)
-                                    try:
-                                        shutil.copy2(str(final_path), str(library_target))
-                                        logger.info(
-                                            "Copied completed download to Music library: %s", library_path
-                                        )
-                                    except (FileNotFoundError, OSError) as e:
-                                        logger.warning(
-                                            "Could not copy completed download to Music library %s: %s",
-                                            library_path, e
-                                        )
+                                    copy_to_music_library(
+                                        final_path, safe_artist, safe_album_name,
+                                        download_filename)
 
                             results['successful'] += 1
                             results['completed_tracks'] += 1

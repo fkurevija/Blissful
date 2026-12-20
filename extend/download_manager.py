@@ -16,6 +16,11 @@ except ImportError:  # pragma: no cover - standalone module import
     from extend.allowed_roots import DEFAULT_ALLOWED_TARGET_ROOTS, parse_allowed_roots
 
 try:
+    from .cookie_crypto import CookieBox
+except ImportError:  # pragma: no cover - standalone module import
+    from extend.cookie_crypto import CookieBox
+
+try:
     from .bandcamp_resolver import BandcampResolver
 except (ImportError, ValueError):  # pragma: no cover - standalone module import
     try:
@@ -69,6 +74,28 @@ except (ImportError, ValueError):  # pragma: no cover - standalone import
 DOWNLOAD_PROGRESS = {}
 _DOWNLOAD_PROGRESS_LOCK = threading.Lock()
 PROGRESS_CONTEXT = threading.local()
+
+# Stale progress snapshots are evicted on next access so a long-running
+# worker cannot leak memory through ever-growing job keys (issue #6).
+_DOWNLOAD_PROGRESS_TTL_SECONDS = 60 * 60          # 1 hour
+_DOWNLOAD_PROGRESS_MAX_ENTRIES = 200              # hard backstop
+
+
+def _evict_stale_progress(now: Optional[float] = None) -> None:
+    """Drop DOWNLOAD_PROGRESS entries older than the TTL (caller holds lock)."""
+    if now is None:
+        now = time.time()
+    cutoff = now - _DOWNLOAD_PROGRESS_TTL_SECONDS
+    stale = [key for key, snapshot in DOWNLOAD_PROGRESS.items()
+             if not isinstance(snapshot, dict)
+             or snapshot.get('updated_at', 0) < cutoff]
+    for key in stale:
+        DOWNLOAD_PROGRESS.pop(key, None)
+    if len(DOWNLOAD_PROGRESS) > _DOWNLOAD_PROGRESS_MAX_ENTRIES:
+        excess = len(DOWNLOAD_PROGRESS) - _DOWNLOAD_PROGRESS_MAX_ENTRIES
+        for key, _ in sorted(DOWNLOAD_PROGRESS.items(),
+                             key=lambda item: item[1].get('updated_at', 0))[:excess]:
+            DOWNLOAD_PROGRESS.pop(key, None)
 
 _DEFAULT_POT_URL = 'http://blissful-pot:4416'
 _DEFAULT_DENO_PATH = '/usr/local/bin/deno'
@@ -209,23 +236,24 @@ class DownloadManager:
     # ------------------------------------------------------------------
     # yt-dlp option construction
     # ------------------------------------------------------------------
-    def _build_ydl_opts(self, output_template: str) -> Dict:
-        """
-        Build the shared yt-dlp option dictionary.
-
-        Mirrors the verified live setup: PO-token provider via
-        youtubepot-bgutilhttp and a deno JS runtime, both configurable.
-        """
+    def _resolve_codec(self) -> str:
+        """Resolve the output audio codec, validated against the supported set."""
         codec = str(self._cfg('output_format', 'mp3') or 'mp3').strip().lower().lstrip('.')
         if codec not in ('mp3', 'flac', 'wav', 'ogg', 'opus', 'm4a', 'aac', 'best'):
             codec = 'mp3'
+        return codec
 
+    def _resolve_quality(self) -> str:
+        """Resolve the FFmpeg audio quality (kbps), defaulting to 320k."""
         quality_raw = str(self._cfg('quality', '320') or '320').strip().lower()
         quality = quality_raw[:-1] if quality_raw.endswith('k') else quality_raw
         if not quality.isdigit():
             quality = '320'
+        return quality
 
-        ydl_opts: Dict[str, Any] = {
+    def _base_ydl_opts(self, output_template: str, codec: str, quality: str) -> Dict:
+        """Core yt-dlp options: format, template, FFmpeg audio post-processing."""
+        return {
             'format': 'bestaudio/best',
             'outtmpl': output_template,
             'quiet': False,
@@ -244,8 +272,8 @@ class DownloadManager:
             # download as two downloads and raises MaxDownloadsReached.
         }
 
-        # PO token provider (bgutil-ytdlp-pot-provider sidecar). Same options
-        # fix 403s for both YouTube and YouTube Music.
+    def _build_extractor_args(self) -> Dict:
+        """Merge PO-token provider args with configured extractor args."""
         enable_pot = self._as_bool(self._cfg('enable_pot_provider', True), True)
         env_pot = os.environ.get('ENABLE_POT_PROVIDER')
         if env_pot is not None:
@@ -288,10 +316,10 @@ class DownloadManager:
             else:
                 extractor_args[key] = dict(value)
 
-        if extractor_args:
-            ydl_opts['extractor_args'] = extractor_args
+        return extractor_args
 
-        # JavaScript runtime needed by current yt-dlp challenge solvers.
+    def _build_js_runtimes(self) -> Optional[Dict]:
+        """Resolve JS runtimes for yt-dlp challenge solvers (deno first)."""
         js_runtimes = self._parse_js_runtimes(os.environ.get('YT_DLP_JS_RUNTIMES'))
         if js_runtimes is None:
             deno_path = os.path.expanduser(
@@ -302,35 +330,76 @@ class DownloadManager:
                     deno_path = found
             if os.path.isfile(deno_path):
                 js_runtimes = {'deno': {'path': deno_path}}
-        if js_runtimes:
-            ydl_opts['js_runtimes'] = js_runtimes
+        return js_runtimes
 
-        # Optional explicit yt-dlp config file; leave YT_DLP_HOME alone when
-        # unset (no config_paths key added).
+    def _apply_config_file(self, ydl_opts: Dict) -> None:
+        """Add an explicit yt-dlp config file path when configured."""
         config_file = os.environ.get('YT_DLP_CONFIG_FILE') or self._cfg('ytdlp_config_file', None)
         if config_file:
             ydl_opts['config_paths'] = [os.path.expanduser(str(config_file))]
 
-        # Optional YouTube cookies, stored as a masked config secret. Write
-        # them to a private file and let yt-dlp load that file per request.
+    def _apply_cookies(self, ydl_opts: Dict) -> None:
+        """Decrypt configured YouTube cookies to a plaintext cookiefile.
+
+        Encrypted at rest (Fernet via CookieBox) in
+        download_dir/youtube_cookies.txt.enc; decrypted to
+        download_dir/youtube_cookies.txt (Netscape format, 0600) which
+        yt-dlp requires for its cookiefile.
+        """
         cookies = self._cfg('youtube_cookies', None)
         cookie_path = self.download_dir / 'youtube_cookies.txt'
+        enc_path = self.download_dir / 'youtube_cookies.txt.enc'
         if isinstance(cookies, str) and cookies.strip() and not cookies.startswith('***'):
             try:
+                box = CookieBox.load(
+                    self.download_dir, has_value=True, allow_generate=True
+                )
+                if box is None:
+                    raise RuntimeError('no cookie key available')
+                # Persist encrypted at rest; only rewrite when cookies change.
                 if getattr(self, '_youtube_cookies_written', None) != cookies:
-                    cookie_path.write_text(cookies, encoding='utf-8')
-                    os.chmod(cookie_path, 0o600)
+                    enc_path.write_text(
+                        box.encrypt(cookies), encoding='utf-8'
+                    )
+                    os.chmod(enc_path, 0o600)
                     self._youtube_cookies_written = cookies
-                if cookie_path.is_file():
-                    ydl_opts['cookiefile'] = str(cookie_path)
+                # Decrypt to plaintext for yt-dlp (requires Netscape format).
+                plaintext = box.decrypt(enc_path.read_text(encoding='utf-8'))
+                cookie_path.write_text(plaintext, encoding='utf-8')
+                os.chmod(cookie_path, 0o600)
+                ydl_opts['cookiefile'] = str(cookie_path)
             except Exception:
                 logger.debug('Could not prepare YouTube cookies file')
         else:
             try:
                 cookie_path.unlink(missing_ok=True)
+                enc_path.unlink(missing_ok=True)
             except OSError:
                 pass
             self._youtube_cookies_written = None
+
+    def _build_ydl_opts(self, output_template: str) -> Dict:
+        """
+        Build the shared yt-dlp option dictionary.
+
+        Mirrors the verified live setup: PO-token provider via
+        youtubepot-bgutilhttp and a deno JS runtime, both configurable.
+        """
+        codec = self._resolve_codec()
+        quality = self._resolve_quality()
+
+        ydl_opts = self._base_ydl_opts(output_template, codec, quality)
+
+        extractor_args = self._build_extractor_args()
+        if extractor_args:
+            ydl_opts['extractor_args'] = extractor_args
+
+        js_runtimes = self._build_js_runtimes()
+        if js_runtimes:
+            ydl_opts['js_runtimes'] = js_runtimes
+
+        self._apply_config_file(ydl_opts)
+        self._apply_cookies(ydl_opts)
 
         # yt-dlp walks search-result pages one candidate at a time; expose
         # that position so a long search shows movement instead of looking
@@ -353,11 +422,13 @@ class DownloadManager:
     def get_download_progress(self, key=None):
         """Snapshot of one job's download attempt (safe cross-thread read)."""
         with _DOWNLOAD_PROGRESS_LOCK:
+            _evict_stale_progress()
             return dict(DOWNLOAD_PROGRESS.get(self._progress_key(key), {}))
 
     def get_latest_download_progress(self):
         """Most recently updated snapshot, for the live status endpoint."""
         with _DOWNLOAD_PROGRESS_LOCK:
+            _evict_stale_progress()
             latest = None
             for snapshot in DOWNLOAD_PROGRESS.values():
                 if snapshot and (latest is None or
@@ -371,6 +442,7 @@ class DownloadManager:
             snapshot = DOWNLOAD_PROGRESS.setdefault(key, {})
             snapshot.update(updates)
             snapshot['updated_at'] = time.time()
+            _evict_stale_progress()
             return dict(snapshot)
 
     def _add_source_attempt(self, source, status, reason=''):
@@ -382,11 +454,13 @@ class DownloadManager:
                              'reason': str(reason or '')})
             snapshot['attempts'] = attempts[-30:]
             snapshot['updated_at'] = time.time()
+            _evict_stale_progress()
             return dict(snapshot)
 
     def reset_download_progress(self, key=None):
         with _DOWNLOAD_PROGRESS_LOCK:
             DOWNLOAD_PROGRESS.pop(self._progress_key(key), None)
+            _evict_stale_progress()
 
     # ------------------------------------------------------------------
     # Public API
@@ -918,7 +992,12 @@ class DownloadManager:
 
                 duration, thumbnail_path = self._extract_info_fields(info, safe_filename)
 
-                expected_file = self.temp_dir / f"{safe_filename}.mp3"
+                # Resolve output extension from the configured codec so the
+                # expected file name matches what yt-dlp actually produces
+                # (FFmpegExtractAudio preferredcodec).
+                codec = self._resolve_codec()
+
+                expected_file = self.temp_dir / f"{safe_filename}.{codec}"
                 downloaded = expected_file if expected_file.exists() else None
                 if downloaded is None:
                     for candidate in sorted(self.temp_dir.glob(f"{safe_filename}.*")):

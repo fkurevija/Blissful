@@ -156,41 +156,18 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         return True
 
     # ==================== PAGE ROUTES ====================
-    
+
     @app.route('/')
     def index():
         """Serve the configuration web interface"""
         return render_template('index.html')
-    
+
     @app.route('/request')
     def request_page():
         """Serve the music request page"""
         return render_template('request.html')
-    
-    # ==================== HEALTH & CONFIG ====================
-    
-    @app.route('/api/health', methods=['GET'])
-    def health_check():
-        """Public health endpoint (never echoes credentials)."""
-        health = {
-            'status': 'healthy',
-            'version': '1.0.0',
-            'ffmpeg_available': audio_converter.check_ffmpeg(),
-            'ytdlp_available': download_manager.check_ytdlp(),
-        }
-        try:
-            health.update(system_utils.check_runtime_health())
-        except Exception as exc:
-            logger.warning("Runtime health check failed: %s", exc)
-        health['lidarr_reachable'] = False
-        try:
-            config = config_manager.get_config()
-            if config.get('lidarr_url') and config.get('lidarr_api_key'):
-                probe = create_lidarr_client(config_manager=config_manager)
-                health['lidarr_reachable'] = bool(probe.test_connection().get('success'))
-        except Exception as exc:
-            logger.debug("Lidarr health probe failed: %s", exc)
-        return jsonify(health)
+
+    # ==================== AUTHENTICATION ROUTES ====================
 
     @app.route('/api/auth/status', methods=['GET'])
     def auth_status():
@@ -256,6 +233,56 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
     def youtube_login_cancel():
         return jsonify(youtube_login.cancel())
 
+    @app.route('/api/auth/jellyfin', methods=['POST'])
+    def auth_jellyfin():
+        """Authenticate with Jellyfin"""
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        username = data.get('username')
+        password = data.get('password')
+        
+        result = auth_manager.authenticate_jellyfin(username, password)
+        if isinstance(result, dict):
+            _remember_provider_user(result, "jellyfin")
+            result.pop('access_token', None)
+        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
+        return jsonify(result), status_code
+
+    @app.route('/api/auth/emby', methods=['POST'])
+    def auth_emby():
+        """Authenticate with Emby"""
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        username = data.get('username')
+        password = data.get('password')
+        
+        result = auth_manager.authenticate_emby(username, password)
+        if isinstance(result, dict):
+            _remember_provider_user(result, "emby")
+            result.pop('access_token', None)
+        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
+        return jsonify(result), status_code
+
+    @app.route('/api/auth/plex', methods=['POST'])
+    def auth_plex():
+        """Authenticate with Plex"""
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        username = data.get('username')
+        password = data.get('password')
+        
+        result = auth_manager.authenticate_plex(username, password)
+        if isinstance(result, dict):
+            _remember_provider_user(result, "plex")
+            result.pop('access_token', None)
+        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
+        return jsonify(result), status_code
+
+    # ==================== CONFIGURATION ROUTES ====================
+
     @app.route('/api/config', methods=['GET'])
     def get_config():
         """Get current configuration"""
@@ -274,7 +301,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                     hint in _key.lower() for hint in _secret_hints):
                 safe_config[_key] = '***MASKED***'
         return jsonify(safe_config)
-    
+
     @app.route('/api/config', methods=['POST'])
     def save_config():
         """Merge the submitted fields over saved configuration and persist."""
@@ -300,64 +327,39 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             logger.error(f"Error saving configuration: {e}")
             # Do not echo exception details; they can expose paths/config.
             return jsonify({'success': False, 'error': 'Could not save configuration'}), 500
-    
-    # ==================== AUTHENTICATION ROUTES ====================
-    
-    @app.route('/api/auth/jellyfin', methods=['POST'])
-    def auth_jellyfin():
-        """Authenticate with Jellyfin"""
-        data = _json_object()
-        if data is None:
-            return jsonify({'success': False, 'error': 'JSON object required'}), 400
-        username = data.get('username')
-        password = data.get('password')
-        
-        result = auth_manager.authenticate_jellyfin(username, password)
-        if isinstance(result, dict):
-            _remember_provider_user(result, "jellyfin")
-            result.pop('access_token', None)
-        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
-        return jsonify(result), status_code
-    
-    @app.route('/api/auth/emby', methods=['POST'])
-    def auth_emby():
-        """Authenticate with Emby"""
-        data = _json_object()
-        if data is None:
-            return jsonify({'success': False, 'error': 'JSON object required'}), 400
-        username = data.get('username')
-        password = data.get('password')
-        
-        result = auth_manager.authenticate_emby(username, password)
-        if isinstance(result, dict):
-            _remember_provider_user(result, "emby")
-            result.pop('access_token', None)
-        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
-        return jsonify(result), status_code
-    
-    @app.route('/api/auth/plex', methods=['POST'])
-    def auth_plex():
-        """Authenticate with Plex"""
-        data = _json_object()
-        if data is None:
-            return jsonify({'success': False, 'error': 'JSON object required'}), 400
-        username = data.get('username')
-        password = data.get('password')
-        
-        result = auth_manager.authenticate_plex(username, password)
-        if isinstance(result, dict):
-            _remember_provider_user(result, "plex")
-            result.pop('access_token', None)
-        status_code = result.pop('status_code', 200) if isinstance(result, dict) else 200
-        return jsonify(result), status_code
-    
+
+    # ==================== HEALTH ROUTE ====================
+
+    @app.route('/api/health', methods=['GET'])
+    def health_check():
+        """Public health endpoint (never echoes credentials)."""
+        health = {
+            'status': 'healthy',
+            'version': '1.0.0',
+            'ffmpeg_available': audio_converter.check_ffmpeg(),
+            'ytdlp_available': download_manager.check_ytdlp(),
+        }
+        try:
+            health.update(system_utils.check_runtime_health())
+        except Exception as exc:
+            logger.warning("Runtime health check failed: %s", exc)
+        health['lidarr_reachable'] = False
+        try:
+            config = config_manager.get_config()
+            if config.get('lidarr_url') and config.get('lidarr_api_key'):
+                probe = create_lidarr_client(config_manager=config_manager)
+                health['lidarr_reachable'] = bool(probe.test_connection().get('success'))
+        except Exception as exc:
+            logger.debug("Lidarr health probe failed: %s", exc)
+        return jsonify(health)
+
     # ==================== REQUEST SYSTEM ROUTES ====================
-    
+
     @app.route('/api/request/config', methods=['GET'])
     def get_request_config():
         """Get request system configuration"""
         return jsonify(request_manager.get_request_config())
-    
+
     @app.route('/api/request/search', methods=['POST'])
     def search_artists_for_request():
         """Search for artists via Lidarr API"""
@@ -365,7 +367,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         term = data.get('term', '')
         result = request_manager.search_artists(term)
         return jsonify(result)
-    
+
     @app.route('/api/request/logout', methods=['POST'])
     def logout_request():
         """Clear the provider identity bound to this session.
@@ -395,9 +397,9 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         
         result = request_manager.add_artist_request(artist_data, username, monitored)
         return jsonify(result)
-    
+
     # ==================== ALBUM ROUTES ====================
-    
+
     @app.route('/api/album-info/<album_id>', methods=['GET'])
     def get_album_info(album_id):
         """Fetch album information from Lidarr API"""
@@ -405,7 +407,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         if not result['success']:
             return jsonify(result), 404 if 'not found' in result.get('error', '') else 400
         return jsonify(result)
-    
+
     @app.route('/api/album-tracks/<album_id>', methods=['GET'])
     def get_album_tracks(album_id):
         """Fetch album tracks with their file status"""
@@ -413,7 +415,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         if not result['success']:
             return jsonify(result), 404 if 'not found' in result.get('error', '') else 400
         return jsonify(result)
-    
+
     @app.route('/api/download-album', methods=['POST'])
     def download_album():
         """Queue only the tracks Lidarr still reports as missing."""
@@ -461,6 +463,8 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 if isinstance(queue_records, list):
                     req_artist = norm(data.get('artist', ''))
                     req_title = norm(data.get('album', ''))
+                    fuzzy_matches = []
+                    should_skip = False
                     for q in queue_records:
                         if not isinstance(q, dict):
                             continue
@@ -479,25 +483,47 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                             if not q_artist or not q_title \
                                     or (q_artist == req_artist
                                         and q_title == req_title):
-                                return jsonify({
-                                    'success': True,
-                                    'queued': False,
-                                    'tracks_queued': 0,
-                                    'skipped_existing': len(tracks),
-                                    'message': 'Album already in Lidarr download queue',
-                                }), 200
+                                should_skip = True
+                            # albumId matches but artist/title disagree: a
+                            # different album reusing this Lidarr albumId, so
+                            # do not consider it for fuzzy matching below.
+                            continue
                         # Fuzzy match by artist+title when albumId is absent
-                        # or doesn't match.
+                        # or doesn't match. Two distinct albums can share an
+                        # artist+title, so collect every candidate before
+                        # deciding whether it is safe to skip.
                         if (q_artist and q_title and req_artist and req_title
                                 and q_artist == req_artist
                                 and q_title == req_title):
-                            return jsonify({
-                                'success': True,
-                                'queued': False,
-                                'tracks_queued': 0,
-                                'skipped_existing': len(tracks),
-                                'message': 'Album already in Lidarr download queue',
-                            }), 200
+                            fuzzy_matches.append(q)
+                    if not should_skip and len(fuzzy_matches) == 1:
+                        q = fuzzy_matches[0]
+                        q_album_id = q.get('albumId')
+                        if album_id is not None and q_album_id is not None \
+                                and str(q_album_id) != str(album_id):
+                            logger.warning(
+                                'Lidarr queue entry albumId %s shares '
+                                'artist+title %r/%r with the requested album '
+                                'but albumId differs (%s); not skipping to '
+                                'avoid a wrong-album collision',
+                                q_album_id, req_artist, req_title, album_id)
+                        else:
+                            should_skip = True
+                    elif len(fuzzy_matches) > 1:
+                        logger.warning(
+                            'Lidarr queue has %d active entries for '
+                            'artist=%r title=%r; not skipping on ambiguous '
+                            'artist+title match to avoid a wrong-album '
+                            'collision', len(fuzzy_matches), req_artist,
+                            req_title)
+                    if should_skip:
+                        return jsonify({
+                            'success': True,
+                            'queued': False,
+                            'tracks_queued': 0,
+                            'skipped_existing': len(tracks),
+                            'message': 'Album already in Lidarr download queue',
+                        }), 200
             except Exception as exc:
                 safe_album_id = str(album_id).replace('\n', '\\n').replace('\r', '\\r')
                 logger.warning(
@@ -591,6 +617,60 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                                                  ('artist', 'album', 'tracks', 'target_path', 'album_id')})
         result['skipped_existing'] = skipped_existing
         return jsonify(result)
+
+    # ==================== TRACK DOWNLOAD ROUTE ====================
+
+    @app.route('/api/download-track', methods=['POST'])
+    def download_track():
+        """Download a track based on metadata — enqueues as a job so it appears
+        in the job table like any other Blissful download."""
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+
+        target_error = _validate_target_path(data.get('target_path'))
+        if target_error:
+            return jsonify({'success': False, 'error': target_error}), 400
+
+        # Validate required fields
+        required_fields = ['artist', 'title']
+        for field in required_fields:
+            if not data.get(field):
+                return jsonify({
+                    'success': False,
+                    'error': f'Missing required field: {field}'
+                }), 400
+
+        if not job_manager:
+            return jsonify({'success': False, 'error': 'Job queue unavailable'}), 404
+
+        # Enqueue as a track job so a single-track download appears as a single
+        # track in the job table rather than the whole album, and goes through
+        # the worker (retry, progress tracking, etc.) like any other download.
+        payload = {
+            'artist': data.get('artist', ''),
+            'album': data.get('album', ''),
+            'album_id': data.get('album_id'),
+            'tracks': [{
+                'title': data.get('title'),
+                'track_number': data.get('track_number', 1),
+                'disc_number': data.get('disc_number'),
+                'year': data.get('year'),
+                'genre': data.get('genre'),
+            }],
+            'target_path': data.get('target_path', ''),
+            'source': 'track-download',
+            'expected_duration': data.get('duration'),
+        }
+        new_job, duplicate = job_manager.enqueue(
+            'track', payload,
+            dedupe_key='track-download:' + str(data.get('album_id') or '') + ':' + str(data.get('title'))
+        )
+        if wanted_search and new_job:
+            wanted_search.wake_retry_dispatcher()
+        return jsonify({'success': True, 'queued': True,
+                        'message': 'Download queued',
+                        'job': new_job, 'duplicate': duplicate}), 202
 
     # ==================== JOB ROUTES ====================
 
@@ -758,196 +838,6 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         count = job_manager.failed_track_cache.clear_all_failures()
         return jsonify({'success': True, 'cleared': count})
 
-    @app.route('/api/lidarr/webhook', methods=['POST'])
-    def lidarr_webhook():
-        """Accept a Lidarr webhook and enqueue the album it refers to."""
-        if not job_manager:
-            return jsonify({'success': False, 'error': 'Job queue unavailable'}), 404
-        data = _json_object()
-        if data is None:
-            return jsonify({'success': False, 'error': 'JSON object required'}), 400
-        target_error = _validate_target_path(data.get('path'))
-        if target_error:
-            return jsonify({'success': False, 'error': target_error}), 400
-        tracks = data.get('tracks') or []
-        if not isinstance(tracks, list) or not all(isinstance(track, dict) for track in tracks):
-            return jsonify({'success': False, 'error': 'tracks must be an array of objects'}), 400
-        payload = {
-            'artist': (data.get('artist') or {}).get('artistName') or data.get('artistName', ''),
-            'album': data.get('album') or data.get('albumTitle', ''),
-            'album_id': data.get('albumId'),
-            'tracks': tracks,
-            'target_path': data.get('path', ''),
-            'source': 'lidarr-webhook',
-        }
-        if not payload['artist'] or not payload['album']:
-            return jsonify({'success': False, 'error': 'Webhook missing artist/album'}), 400
-        job, duplicate = job_manager.enqueue('album', payload)
-        return jsonify({'success': True, 'queued': True, 'duplicate': duplicate, 'job': job}), 202
-    
-    # ==================== TRACK DOWNLOAD ROUTE ====================
-    
-    @app.route('/api/download-track', methods=['POST'])
-    def download_track():
-        """Download a track based on metadata — enqueues as a job so it appears
-        in the job table like any other Blissful download."""
-        data = _json_object()
-        if data is None:
-            return jsonify({'success': False, 'error': 'JSON object required'}), 400
-
-        target_error = _validate_target_path(data.get('target_path'))
-        if target_error:
-            return jsonify({'success': False, 'error': target_error}), 400
-
-        # Validate required fields
-        required_fields = ['artist', 'title']
-        for field in required_fields:
-            if not data.get(field):
-                return jsonify({
-                    'success': False,
-                    'error': f'Missing required field: {field}'
-                }), 400
-
-        if not job_manager:
-            return jsonify({'success': False, 'error': 'Job queue unavailable'}), 404
-
-        # Enqueue as a track job so a single-track download appears as a single
-        # track in the job table rather than the whole album, and goes through
-        # the worker (retry, progress tracking, etc.) like any other download.
-        payload = {
-            'artist': data.get('artist', ''),
-            'album': data.get('album', ''),
-            'album_id': data.get('album_id'),
-            'tracks': [{
-                'title': data.get('title'),
-                'track_number': data.get('track_number', 1),
-                'disc_number': data.get('disc_number'),
-                'year': data.get('year'),
-                'genre': data.get('genre'),
-            }],
-            'target_path': data.get('target_path', ''),
-            'source': 'track-download',
-            'expected_duration': data.get('duration'),
-        }
-        new_job, duplicate = job_manager.enqueue(
-            'track', payload,
-            dedupe_key='track-download:' + str(data.get('album_id') or '') + ':' + str(data.get('title'))
-        )
-        if wanted_search and new_job:
-            wanted_search.wake_retry_dispatcher()
-        return jsonify({'success': True, 'queued': True,
-                        'message': 'Download queued',
-                        'job': new_job, 'duplicate': duplicate}), 202
-    
-    # ==================== LIDARR ROUTES ====================
-    
-    def _lidarr_from_request(data):
-        """Build a client from the request, falling back to saved settings."""
-        saved = config_manager.get_config()
-        url = data.get('lidarr_url') or saved.get('lidarr_url', '')
-        api_key = data.get('lidarr_api_key') or saved.get('lidarr_api_key', '')
-        if api_key in ('***KEEP_EXISTING***', '***MASKED***'):
-            api_key = saved.get('lidarr_api_key', '')
-        if not url or not api_key:
-            return None, 'Lidarr URL and API key are required'
-        return create_lidarr_client(url=url, api_key=api_key), None
-
-    @app.route('/api/test-lidarr', methods=['POST'])
-    def test_lidarr_connection():
-        """Test Lidarr connection without ever returning the API key."""
-        try:
-            data = _json_object()
-            if data is None:
-                return jsonify({'success': False, 'error': 'JSON object required'}), 400
-            client, error = _lidarr_from_request(data)
-            if error:
-                return jsonify({'success': False, 'error': error}), 400
-            return jsonify(client.test_connection())
-        except Exception:
-            logger.exception("Error testing Lidarr connection")
-            return jsonify({'success': False, 'error': 'Unable to test Lidarr connection'}), 500
-    @app.route('/api/test-meta-tronome', methods=['POST'])
-    def test_meta_tronome():
-        """Test a meta-tronome proxy URL without persisting it."""
-        # Without auth, only an explicit allowlist may use this SSRF-facing
-        # endpoint; otherwise any LAN client could probe internal services.
-        _configure_meta_tronome(config_manager.get_config())
-        if not is_enabled(config_manager) and not meta_tronome.allowed_hosts():
-            return jsonify({
-                'success': False,
-                'error': ('Meta-tronome testing requires '
-                          'META_TRONOME_ALLOWED_HOSTS when auth is disabled.'),
-            }), 403
-        try:
-            data = _json_object()
-            if data is None:
-                return jsonify({'success': False, 'error': 'JSON object required'}), 400
-            url = data.get('url', '')
-            ok, message = meta_tronome.probe(url)
-            if ok:
-                return jsonify({'success': True, 'message': message})
-            return jsonify({'success': False, 'error': message}), 400
-        except Exception:
-            logger.exception("Error testing meta-tronome")
-            return jsonify({'success': False, 'error': 'Unable to test meta-tronome'}), 500
-
-    @app.route('/api/lidarr-paths', methods=['POST'])
-    def get_lidarr_paths():
-        """Get root folders from Lidarr for path mapping"""
-        try:
-            data = _json_object()
-            if data is None:
-                return jsonify({'success': False, 'error': 'JSON object required'}), 400
-            client, error = _lidarr_from_request(data)
-            if error:
-                return jsonify({'success': False, 'error': error}), 400
-            lidarr = client
-
-            status = lidarr.test_connection()
-            if not status.get('success'):
-                return jsonify(status), 400
-            
-            paths = lidarr.get_root_folders()
-            
-            if paths:
-                return jsonify({
-                    'success': True,
-                    'paths': paths
-                })
-            else:
-                return jsonify({
-                    'success': False,
-                    'error': 'No root folders found in Lidarr'
-                })
-                
-        except Exception:
-            logger.exception("Error getting Lidarr paths")
-            return jsonify({'success': False, 'error': 'Unable to get Lidarr paths'}), 500
-
-    @app.route('/api/library-paths', methods=['POST'])
-    def get_library_paths():
-        """Get root folders from Lidarr for path mapping."""
-        try:
-            data = _json_object()
-            if data is None:
-                return jsonify({'success': False, 'error': 'JSON object required'}), 400
-            saved = config_manager.get_config()
-            url = str(saved.get('lidarr_url') or '').strip()
-            api_key = str(saved.get('lidarr_api_key') or '').strip()
-            if not url or not api_key:
-                return jsonify({'success': False, 'error': 'Lidarr URL and API key are required'}), 400
-            client = create_lidarr_client(url=url, api_key=api_key)
-            status = client.test_connection()
-            if not status.get('success'):
-                return jsonify(status), 400
-            paths = _normalize_root_folders(client.get_root_folders())
-            if paths:
-                return jsonify({'success': True, 'paths': paths})
-            return jsonify({'success': False, 'error': 'No root folders found in Lidarr'})
-        except Exception:
-            logger.exception("Error getting library paths")
-            return jsonify({'success': False, 'error': 'Unable to get library paths'}), 500
-
     # ==================== WANTED SEARCH / STALE CLEANUP ====================
 
     @app.route('/api/wanted', methods=['GET'])
@@ -1054,8 +944,145 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                               if wanted_search else None),
         })
 
+    # ==================== LIDARR ROUTES ====================
+
+    def _lidarr_from_request(data):
+        """Build a client from the request, falling back to saved settings."""
+        saved = config_manager.get_config()
+        url = data.get('lidarr_url') or saved.get('lidarr_url', '')
+        api_key = data.get('lidarr_api_key') or saved.get('lidarr_api_key', '')
+        if api_key in ('***KEEP_EXISTING***', '***MASKED***'):
+            api_key = saved.get('lidarr_api_key', '')
+        if not url or not api_key:
+            return None, 'Lidarr URL and API key are required'
+        return create_lidarr_client(url=url, api_key=api_key), None
+
+    @app.route('/api/test-lidarr', methods=['POST'])
+    def test_lidarr_connection():
+        """Test Lidarr connection without ever returning the API key."""
+        try:
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            client, error = _lidarr_from_request(data)
+            if error:
+                return jsonify({'success': False, 'error': error}), 400
+            return jsonify(client.test_connection())
+        except Exception:
+            logger.exception("Error testing Lidarr connection")
+            return jsonify({'success': False, 'error': 'Unable to test Lidarr connection'}), 500
+
+    @app.route('/api/test-meta-tronome', methods=['POST'])
+    def test_meta_tronome():
+        """Test a meta-tronome proxy URL without persisting it."""
+        # Without auth, only an explicit allowlist may use this SSRF-facing
+        # endpoint; otherwise any LAN client could probe internal services.
+        _configure_meta_tronome(config_manager.get_config())
+        if not is_enabled(config_manager) and not meta_tronome.allowed_hosts():
+            return jsonify({
+                'success': False,
+                'error': ('Meta-tronome testing requires '
+                          'META_TRONOME_ALLOWED_HOSTS when auth is disabled.'),
+            }), 403
+        try:
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            url = data.get('url', '')
+            ok, message = meta_tronome.probe(url)
+            if ok:
+                return jsonify({'success': True, 'message': message})
+            return jsonify({'success': False, 'error': message}), 400
+        except Exception:
+            logger.exception("Error testing meta-tronome")
+            return jsonify({'success': False, 'error': 'Unable to test meta-tronome'}), 500
+
+    @app.route('/api/lidarr-paths', methods=['POST'])
+    def get_lidarr_paths():
+        """Get root folders from Lidarr for path mapping"""
+        try:
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            client, error = _lidarr_from_request(data)
+            if error:
+                return jsonify({'success': False, 'error': error}), 400
+            lidarr = client
+
+            status = lidarr.test_connection()
+            if not status.get('success'):
+                return jsonify(status), 400
+            
+            paths = lidarr.get_root_folders()
+            
+            if paths:
+                return jsonify({
+                    'success': True,
+                    'paths': paths
+                })
+            else:
+                return jsonify({
+                    'success': False,
+                    'error': 'No root folders found in Lidarr'
+                })
+                
+        except Exception:
+            logger.exception("Error getting Lidarr paths")
+            return jsonify({'success': False, 'error': 'Unable to get Lidarr paths'}), 500
+
+    @app.route('/api/library-paths', methods=['POST'])
+    def get_library_paths():
+        """Get root folders from Lidarr for path mapping."""
+        try:
+            data = _json_object()
+            if data is None:
+                return jsonify({'success': False, 'error': 'JSON object required'}), 400
+            saved = config_manager.get_config()
+            url = str(saved.get('lidarr_url') or '').strip()
+            api_key = str(saved.get('lidarr_api_key') or '').strip()
+            if not url or not api_key:
+                return jsonify({'success': False, 'error': 'Lidarr URL and API key are required'}), 400
+            client = create_lidarr_client(url=url, api_key=api_key)
+            status = client.test_connection()
+            if not status.get('success'):
+                return jsonify(status), 400
+            paths = _normalize_root_folders(client.get_root_folders())
+            if paths:
+                return jsonify({'success': True, 'paths': paths})
+            return jsonify({'success': False, 'error': 'No root folders found in Lidarr'})
+        except Exception:
+            logger.exception("Error getting library paths")
+            return jsonify({'success': False, 'error': 'Unable to get library paths'}), 500
+
+    @app.route('/api/lidarr/webhook', methods=['POST'])
+    def lidarr_webhook():
+        """Accept a Lidarr webhook and enqueue the album it refers to."""
+        if not job_manager:
+            return jsonify({'success': False, 'error': 'Job queue unavailable'}), 404
+        data = _json_object()
+        if data is None:
+            return jsonify({'success': False, 'error': 'JSON object required'}), 400
+        target_error = _validate_target_path(data.get('path'))
+        if target_error:
+            return jsonify({'success': False, 'error': target_error}), 400
+        tracks = data.get('tracks') or []
+        if not isinstance(tracks, list) or not all(isinstance(track, dict) for track in tracks):
+            return jsonify({'success': False, 'error': 'tracks must be an array of objects'}), 400
+        payload = {
+            'artist': (data.get('artist') or {}).get('artistName') or data.get('artistName', ''),
+            'album': data.get('album') or data.get('albumTitle', ''),
+            'album_id': data.get('albumId'),
+            'tracks': tracks,
+            'target_path': data.get('path', ''),
+            'source': 'lidarr-webhook',
+        }
+        if not payload['artist'] or not payload['album']:
+            return jsonify({'success': False, 'error': 'Webhook missing artist/album'}), 400
+        job, duplicate = job_manager.enqueue('album', payload)
+        return jsonify({'success': True, 'queued': True, 'duplicate': duplicate, 'job': job}), 202
+
     # ==================== SOURCES ROUTES ====================
-    
+
     @app.route('/api/supported-sources', methods=['GET'])
     def get_supported_sources():
         """Get list of supported download sources from yt-dlp"""
@@ -1066,7 +1093,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         
         result = sources_api.get_supported_sources(category, tier, search_query, music_only)
         return jsonify(result)
-    
+
     @app.route('/api/sources/search', methods=['GET'])
     def search_sources():
         """Search for specific sources"""
@@ -1075,24 +1102,24 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         if not result['success']:
             return jsonify(result), 400
         return jsonify(result)
-    
+
     @app.route('/api/sources/stats', methods=['GET'])
     def get_source_stats():
         """Get statistics about available sources"""
         return jsonify(sources_api.get_source_stats())
-    
+
     @app.route('/api/sources/categories', methods=['GET'])
     def get_source_categories():
         """Get available source categories"""
         return jsonify(sources_api.get_source_categories())
-    
+
     # ==================== SYSTEM UTILITIES ====================
-    
+
     @app.route('/api/ytdlp/version', methods=['GET'])
     def get_ytdlp_version():
         """Get current yt-dlp version"""
         return jsonify(system_utils.get_ytdlp_version())
-    
+
     @app.route('/api/ytdlp/upgrade', methods=['POST'])
     def upgrade_ytdlp():
         """Upgrade yt-dlp to latest version"""
@@ -1100,12 +1127,14 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         if not result['success']:
             return jsonify(result), 500
         return jsonify(result)
-    
+
     @app.route('/api/system/info', methods=['GET'])
     def get_system_info():
         """Get system information"""
         return jsonify(system_utils.get_system_info())
-    
+
+    # ==================== USERSERV ====================
+
     @app.route('/userscript')
     def serve_userscript():
         """Serve the userscript file with customized server URL and Lidarr URL"""
@@ -1127,10 +1156,9 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         )
         
         return response
-    
 
     # ==================== DOCUMENTATION ROUTES ====================
-    
+
     @app.route('/api/docs/<doc_name>', methods=['GET'])
     def get_documentation(doc_name):
         """Serve markdown documentation files."""

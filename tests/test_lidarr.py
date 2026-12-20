@@ -121,6 +121,39 @@ def test_download_album_skipped_when_artist_and_title_match(tmp_path, jobs):
     assert not jobs.list_jobs()
 
 
+def test_download_album_not_skipped_on_ambiguous_artist_title_collision(tmp_path, jobs):
+    """Two queue entries share artist+title: refuse to skip the wrong album."""
+    queue_stub = QueueStub(records=[
+        {'albumId': 41, 'artist': 'Metallica', 'title': 'Metallica', 'status': 'downloading'},
+        {'albumId': 42, 'artist': 'Metallica', 'title': 'Metallica', 'status': 'queued'},
+    ])
+    app = _app(tmp_path, jobs, queue_stub=queue_stub)
+    with app.test_client() as client:
+        response = client.post(
+            '/api/download-album',
+            json=_payload([{'title': 'Enter Sandman'}], album_id=99))
+    assert response.status_code == 202
+    data = response.get_json()
+    assert data['tracks_queued'] == 1
+    job = jobs.get_job(data['job']['id'])
+    assert job is not None
+
+
+def test_download_album_not_skipped_when_fuzzy_album_id_disagrees(tmp_path, jobs):
+    """Single fuzzy match whose albumId disagrees: do not skip the wrong album."""
+    queue_stub = QueueStub(records=[
+        {'albumId': 41, 'artist': 'Metallica', 'title': 'Metallica', 'status': 'downloading'},
+    ])
+    app = _app(tmp_path, jobs, queue_stub=queue_stub)
+    with app.test_client() as client:
+        response = client.post(
+            '/api/download-album',
+            json=_payload([{'title': 'Enter Sandman'}], album_id=99))
+    assert response.status_code == 202
+    data = response.get_json()
+    assert data['tracks_queued'] == 1
+
+
 # ------------------------------------------------------------- not-skipped cases
 
 
