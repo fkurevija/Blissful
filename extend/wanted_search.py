@@ -1275,6 +1275,9 @@ class WantedSearchService:
 
             grand_total_tracks = 0
             albums_processed = 0
+            # Tracks already read from Lidarr in the pre-scan, keyed by album id,
+            # so the main loop below never re-fetches the same album (no N+1).
+            album_tracks = {}
             for item in wanted:
                 if self._cancel_for().is_set():
                     report['cancelled'] = True
@@ -1294,25 +1297,9 @@ class WantedSearchService:
                         artist = item.get('artist') or ''
                         title = item.get('title') or ''
                         album = item.get('title') or ''
-                        orig_order = None
-                        orig_order = dl_mgr._cfg(
-                            'metadata_provider_order', None)
-                        for provider in provider_order:
-                            try:
-                                dl_mgr._config_cache['metadata_provider_order'] = [provider]
-                                refined = dl_mgr._refine_search_query(
-                                    artist, title, album)
-                                if refined:
-                                    break
-                            except Exception:
-                                continue
+                        refined = dl_mgr._refine_search_query(artist, title, album)
                     except Exception:
-                        pass
-                    finally:
-                        try:
-                            dl_mgr._config_cache['metadata_provider_order'] = orig_order
-                        except Exception:
-                            pass
+                        refined = None
 
                 # Count missing tracks from Lidarr for this album.
                 try:
@@ -1325,6 +1312,7 @@ class WantedSearchService:
                               if not self.failed_track_cache.is_excluded(
                                   aid, str(t.get('title') or ''))]
                 missing = self._missing_count(tracks)
+                album_tracks[aid] = tracks
                 grand_total_tracks += missing
                 albums_processed += 1
 
@@ -1371,13 +1359,15 @@ class WantedSearchService:
                     # skip Blissful backfill even if the queue item was removed.
                     continue
 
-                try:
+                # Reuse the tracks already read for this album in the pre-scan;
+                # only hit Lidarr again if cancellation cut the pre-scan short.
+                tracks = album_tracks.get(aid)
+                if tracks is None:
 
-                    tracks = client.get_album_tracks(aid) or []
-
-                except Exception:
-
-                    tracks = []
+                    try:
+                        tracks = client.get_album_tracks(aid) or []
+                    except Exception:
+                        tracks = []
 
                 if self._missing_count(tracks) == 0:
 
