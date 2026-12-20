@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 from extend.domain import TERMINAL_STATUSES
 from extend.failed_track_cache import FailedTrackCache
 from extend.state_guard import StateGuard
+from extend.music_library import music_library_path
 
 RETRY_BASE_SECONDS = 30.0
 RETRY_MAX_SECONDS = 300.0
@@ -632,7 +633,7 @@ class JobManager:
                 # into Lidarr's TrackFiles because ManualImport is broken.
                 # ROADMAP: remove this (and the album_manager /media/Music copy)
                 # and go back to triggering ManualImport once Lidarr fixes the bug.
-                file_path = f"/media/Music/{safe_artist}/{safe_album}/{file_name}"
+                file_path = str(music_library_path(safe_artist, safe_album, file_name))
 
                 if not os.path.exists(file_path):
                     logger.warning(
