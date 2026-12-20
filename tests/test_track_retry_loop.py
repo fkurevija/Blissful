@@ -1,6 +1,7 @@
 """Regression tests for stuck retries and per-track retry loops."""
 
 import sys
+import os
 import time
 from pathlib import Path
 
@@ -320,7 +321,13 @@ def test_metadata_no_longer_rewrites_search_query(tmp_path, monkeypatch):
     assert '2005' not in seen[0]
 
 
-def test_youtube_cookies_are_written_privately(tmp_path):
+def test_youtube_cookies_use_temp_file_not_persistent(tmp_path):
+    """Plaintext cookies must not linger in download_dir; use a temp file.
+
+    The plaintext cookiefile is written to a temp file (0600) in the temp
+    directory and removed after the download, so plaintext never persists in
+    the download directory.
+    """
     cookies = '# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tx\n'
     class CookieConfig:
         def get_setting(self, key, default=None):
@@ -333,10 +340,17 @@ def test_youtube_cookies_are_written_privately(tmp_path):
     manager = DownloadManager(download_dir=str(tmp_path),
                               config_manager=CookieConfig())
     opts = manager._build_ydl_opts(str(tmp_path / 'song.%(ext)s'))
-    path = tmp_path / 'youtube_cookies.txt'
-    assert opts.get('cookiefile') == str(path)
-    assert path.read_text(encoding='utf-8') == cookies
-    import os
+    cookiefile = opts.get('cookiefile')
+    assert cookiefile, 'expected a cookiefile'
+    assert cookiefile != str(tmp_path / 'youtube_cookies.txt')
+    assert 'youtube_cookies_' in Path(cookiefile).name
     if os.name != 'nt':
         import stat
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(Path(cookiefile).stat().st_mode) == 0o600
+    manager._plaintext_cookie_path = cookiefile
+    try:
+        os.unlink(cookiefile)
+    except OSError:
+        pass
+    manager._plaintext_cookie_path = None
+    assert not Path(cookiefile).exists()

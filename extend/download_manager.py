@@ -1,5 +1,6 @@
 ﻿import yt_dlp
 import os
+import tempfile
 import json
 import threading
 import logging
@@ -339,44 +340,52 @@ class DownloadManager:
             ydl_opts['config_paths'] = [os.path.expanduser(str(config_file))]
 
     def _apply_cookies(self, ydl_opts: Dict) -> None:
-        """Decrypt configured YouTube cookies to a plaintext cookiefile.
+            """Prepare the YouTube cookie file for yt-dlp.
 
-        Encrypted at rest (Fernet via CookieBox) in
-        download_dir/youtube_cookies.txt.enc; decrypted to
-        download_dir/youtube_cookies.txt (Netscape format, 0600) which
-        yt-dlp requires for its cookiefile.
-        """
-        cookies = self._cfg('youtube_cookies', None)
-        cookie_path = self.download_dir / 'youtube_cookies.txt'
-        enc_path = self.download_dir / 'youtube_cookies.txt.enc'
-        if isinstance(cookies, str) and cookies.strip() and not cookies.startswith('***'):
-            try:
-                box = CookieBox.load(
-                    self.download_dir, has_value=True, allow_generate=True
-                )
-                if box is None:
-                    raise RuntimeError('no cookie key available')
-                # Persist encrypted at rest; only rewrite when cookies change.
-                if getattr(self, '_youtube_cookies_written', None) != cookies:
-                    enc_path.write_text(
-                        box.encrypt(cookies), encoding='utf-8'
+            Cookies are encrypted at rest (Fernet via CookieBox) in
+            download_dir/youtube_cookies.txt.enc. yt-dlp needs a Netscape-format
+            cookiefile, so the plaintext is written to a temp file that is removed
+            after the download completes (see _download_from_source cleanup).
+            """
+            cookies = self._cfg('youtube_cookies', None)
+            enc_path = self.download_dir / 'youtube_cookies.txt.enc'
+            if isinstance(cookies, str) and cookies.strip() and not cookies.startswith('***'):
+                try:
+                    box = CookieBox.load(
+                        self.download_dir, has_value=True, allow_generate=True
                     )
-                    os.chmod(enc_path, 0o600)
-                    self._youtube_cookies_written = cookies
-                # Decrypt to plaintext for yt-dlp (requires Netscape format).
-                plaintext = box.decrypt(enc_path.read_text(encoding='utf-8'))
-                cookie_path.write_text(plaintext, encoding='utf-8')
-                os.chmod(cookie_path, 0o600)
-                ydl_opts['cookiefile'] = str(cookie_path)
-            except Exception:
-                logger.debug('Could not prepare YouTube cookies file')
-        else:
-            try:
-                cookie_path.unlink(missing_ok=True)
-                enc_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-            self._youtube_cookies_written = None
+                    if box is None:
+                        raise RuntimeError('no cookie key available')
+                    # Persist encrypted at rest; only rewrite when cookies change.
+                    if getattr(self, '_youtube_cookies_written', None) != cookies:
+                        enc_path.write_text(
+                            box.encrypt(cookies), encoding='utf-8'
+                        )
+                        os.chmod(enc_path, 0o600)
+                        self._youtube_cookies_written = cookies
+                    # Decrypt to a temp plaintext file for yt-dlp; removed after use.
+                    plaintext = box.decrypt(enc_path.read_text(encoding='utf-8'))
+                    fd, cookie_path = tempfile.mkstemp(
+                        prefix='youtube_cookies_', suffix='.txt',
+                        dir=str(self.temp_dir),
+                    )
+                    try:
+                        os.chmod(cookie_path, 0o600)
+                        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                            f.write(plaintext)
+                    except Exception:
+                        os.unlink(cookie_path)
+                        raise
+                    self._plaintext_cookie_path = cookie_path
+                    ydl_opts['cookiefile'] = cookie_path
+                except Exception:
+                    logger.debug('Could not prepare YouTube cookies file')
+            else:
+                try:
+                    enc_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                self._youtube_cookies_written = None
 
     def _build_ydl_opts(self, output_template: str) -> Dict:
         """
@@ -968,59 +977,69 @@ class DownloadManager:
             output_template = str(self.temp_dir / f"{safe_filename}.%(ext)s")
             ydl_opts = self._build_ydl_opts(output_template)
 
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                # Extract info first to verify there is a result.
-                try:
-                    info = ydl.extract_info(source, download=False)
-                    if not info or ('entries' in info and not info.get('entries')):
-                        return {'success': False, 'error': 'No results found'}
+            try:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    try:
+                        # Extract info first to verify there is a result.
+                        info = ydl.extract_info(source, download=False)
+                        if not info or ('entries' in info and not info.get('entries')):
+                            return {'success': False, 'error': 'No results found'}
 
-                    # Re-running extract_info(source, download=True) on a search
-                    # URL downloads every candidate in the result page (10
-                    # full videos) before we pick the first one. Process the
-                    # already-extracted result instead, so only the chosen
-                    # candidate is fetched.
-                    entries = info.get('entries') if isinstance(info, dict) else None
-                    if entries is not None:
-                        info = next((entry for entry in entries if entry), None)
-                    if info is None:
-                        return {'success': False, 'error': 'No results found'}
-                    ydl.process_ie_result(info, download=True)
-                except Exception as e:
-                    logger.warning(f"Extraction failed for {source}: {e}")
-                    return {'success': False, 'error': str(e)}
+                        # Re-running extract_info(source, download=True) on a search
+                        # URL downloads every candidate in the result page (10
+                        # full videos) before we pick the first one. Process the
+                        # already-extracted result instead, so only the chosen
+                        # candidate is fetched.
+                        entries = info.get('entries') if isinstance(info, dict) else None
+                        if entries is not None:
+                            info = next((entry for entry in entries if entry), None)
+                        if info is None:
+                            return {'success': False, 'error': 'No results found'}
+                        ydl.process_ie_result(info, download=True)
+                    except Exception as e:
+                        logger.warning(f"Extraction failed for {source}: {e}")
+                        return {'success': False, 'error': str(e)}
 
-                duration, thumbnail_path = self._extract_info_fields(info, safe_filename)
+                    duration, thumbnail_path = self._extract_info_fields(info, safe_filename)
 
-                # Resolve output extension from the configured codec so the
-                # expected file name matches what yt-dlp actually produces
-                # (FFmpegExtractAudio preferredcodec).
-                codec = self._resolve_codec()
+                    # Resolve output extension from the configured codec so the
+                    # expected file name matches what yt-dlp actually produces
+                    # (FFmpegExtractAudio preferredcodec).
+                    codec = self._resolve_codec()
 
-                expected_file = self.temp_dir / f"{safe_filename}.{codec}"
-                downloaded = expected_file if expected_file.exists() else None
-                if downloaded is None:
-                    for candidate in sorted(self.temp_dir.glob(f"{safe_filename}.*")):
-                        if candidate.suffix.lower() in _IMAGE_SUFFIXES:
-                            continue
-                        downloaded = candidate
-                        break
+                    expected_file = self.temp_dir / f"{safe_filename}.{codec}"
+                    downloaded = expected_file if expected_file.exists() else None
+                    if downloaded is None:
+                        for candidate in sorted(self.temp_dir.glob(f"{safe_filename}.*")):
+                            if candidate.suffix.lower() in _IMAGE_SUFFIXES:
+                                continue
+                            downloaded = candidate
+                            break
 
-                if downloaded is None:
+                    if downloaded is None:
+                        return {
+                            'success': False,
+                            'error': 'Downloaded file not found',
+                            'duration': duration,
+                            'thumbnail_path': thumbnail_path,
+                        }
+
+                    logger.info(f"Successfully downloaded: {downloaded}")
                     return {
-                        'success': False,
-                        'error': 'Downloaded file not found',
+                        'success': True,
+                        'file_path': str(downloaded),
                         'duration': duration,
                         'thumbnail_path': thumbnail_path,
                     }
-
-                logger.info(f"Successfully downloaded: {downloaded}")
-                return {
-                    'success': True,
-                    'file_path': str(downloaded),
-                    'duration': duration,
-                    'thumbnail_path': thumbnail_path,
-                }
+            finally:
+                # Remove the transient plaintext cookie file after the download.
+                cookie_path = getattr(self, '_plaintext_cookie_path', None)
+                if cookie_path:
+                    try:
+                        os.unlink(cookie_path)
+                    except OSError:
+                        pass
+                    self._plaintext_cookie_path = None
 
         except yt_dlp.utils.DownloadError as e:
             logger.warning(f"Download error: {e}")

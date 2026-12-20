@@ -53,6 +53,45 @@ def _configure_meta_tronome(cfg):
         cfg.get('meta_tronome_allowed_hosts'), urls)
 
 
+_LIDARR_ALLOWED_HOSTS_ENV = "LIDARR_ALLOWED_HOSTS"
+
+
+def _lidarr_allowed_hosts(config_manager) -> set:
+    """Hosts/IPs explicitly allowed for Lidarr testing (env or saved config).
+
+    Mirrors meta_tronome.allowed_hosts(). When auth is disabled, only the
+    configured saved Lidarr URL or allowlisted hosts may be probed.
+    """
+    hosts = set()
+    env_raw = os.environ.get(_LIDARR_ALLOWED_HOSTS_ENV, "")
+    hosts.update(
+        part.strip().lower().rstrip(".")
+        for part in env_raw.split(",")
+        if part.strip()
+    )
+    cfg = config_manager.get_config()
+    cfg_raw = str(cfg.get('lidarr_allowed_hosts') or '')
+    hosts.update(
+        part.strip().lower().rstrip(".")
+        for part in cfg_raw.split(",")
+        if part.strip()
+    )
+    return hosts
+
+
+def _lidarr_url_allowed(url: str, allowed_hosts: set) -> bool:
+    """True when url's host is in allowed_hosts."""
+    from urllib.parse import urlsplit
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    if not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().rstrip(".")
+    return host in allowed_hosts
+
+
 def _normalize_root_folders(paths):
     """Normalize Lidarr root-folder payloads to mapping rows."""
     if isinstance(paths, dict):
@@ -955,6 +994,16 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
             api_key = saved.get('lidarr_api_key', '')
         if not url or not api_key:
             return None, 'Lidarr URL and API key are required'
+        # SSRF guard: when auth is disabled, only allow the configured Lidarr
+        # URL or explicit allowlisted hosts. Any LAN client could otherwise
+        # point the probe at internal services (cloud metadata, admin panels).
+        if not is_enabled(config_manager):
+            allowed_hosts = _lidarr_allowed_hosts(config_manager)
+            if not allowed_hosts and url.rstrip('/') != (saved.get('lidarr_url', '') or '').rstrip('/'):
+                return None, ('Lidarr URL testing requires auth or an explicit '
+                              'LIDARR_ALLOWED_HOSTS allowlist when auth is disabled.')
+            if allowed_hosts and not _lidarr_url_allowed(url, allowed_hosts):
+                return None, 'That Lidarr URL is not in the allowed hosts list.'
         return create_lidarr_client(url=url, api_key=api_key), None
 
     @app.route('/api/test-lidarr', methods=['POST'])
@@ -1151,7 +1200,6 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
                 'Content-Disposition': 'inline; filename="blissful-lidarr.user.js"',
                 'Content-Type': 'text/javascript; charset=utf-8',
                 'Cache-Control': 'no-cache',
-                'Access-Control-Allow-Origin': '*'
             }
         )
         

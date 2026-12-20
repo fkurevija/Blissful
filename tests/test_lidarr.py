@@ -345,3 +345,54 @@ def test_job_processing_imports_when_lidarr_missing_files(tmp_path):
 
     lidarr_client.rescan_album.assert_called_once_with(42)
     lidarr_client.manual_import_album.assert_called_once()
+
+
+def test_job_processing_pre_check_error_fails_open_to_import(tmp_path):
+    """If the pre-import get_album_tracks check errors, Blissful still
+    triggers rescan + manual import (fail-open) rather than silently
+    skipping the import."""
+    from unittest.mock import Mock
+    from unittest.mock import patch
+
+    lidarr_client = Mock()
+    lidarr_client.get_album_tracks.side_effect = [
+        RuntimeError('Lidarr offline'),   # pre-check fails -> fail-open
+        [{'hasFile': True}, {'hasFile': False}],  # post-import verify
+    ]
+    lidarr_client.rescan_album.return_value = True
+    lidarr_client.manual_import_album.return_value = True
+
+    wanted_search = Mock()
+    wanted_search._get_client.return_value = lidarr_client
+
+    album_manager = Mock()
+    album_manager.download_album.return_value = {
+        'success': True, 'completed_tracks': 2, 'total_tracks': 2,
+        'successful': 2, 'failed': 0, 'rounds': 1,
+    }
+
+    config = Mock()
+    config.get_setting.return_value = None
+    jm = JobManager(config, album_manager,
+                    storage_path=str(tmp_path / 'jobs.json'),
+                    wanted_search=wanted_search)
+
+    job = {
+        'id': 'test-job-fail-open',
+        'kind': 'album',
+        'status': 'pending',
+        'payload': {
+            'artist': 'Test Artist', 'album': 'Test Album',
+            'album_id': 42,
+            'tracks': [{'title': 'Track 1'}, {'title': 'Track 2'}],
+            'target_path': '',
+        },
+        'progress_total': 2,
+    }
+    jm.jobs = [job]
+
+    with patch('extend.job_manager.time.sleep'):
+        jm._process(job)
+
+    lidarr_client.rescan_album.assert_called_once_with(42)
+    lidarr_client.manual_import_album.assert_called_once()

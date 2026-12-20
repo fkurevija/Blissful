@@ -373,3 +373,49 @@ def test_invalid_configured_allowed_roots_fail_closed(tmp_path):
             download_dir=str(tmp_path / 'downloads'),
             allowed_target_roots=cfg.get_setting('allowed_target_roots'),
         )
+
+
+def test_userscript_no_cors_wildcard(tmp_path, monkeypatch):
+    """The userscript embeds the API token; it must not be fetchable cross-origin."""
+    monkeypatch.setenv('BLISSFUL_AUTH_TOKEN', TOKEN)
+    cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
+    app = _app(tmp_path, cfg)
+    with app.test_client() as client:
+        r = client.get('/userscript', headers={'X-Blissful-Token': TOKEN})
+        assert r.status_code == 200
+        headers = {k.lower(): v for k, v in r.headers}
+        assert 'access-control-allow-origin' not in headers
+
+
+def test_test_lidarr_rejects_non_allowed_url_without_auth(tmp_path, monkeypatch):
+    """When auth is disabled, /api/test-lidarr must not probe arbitrary URLs."""
+    monkeypatch.delenv('BLISSFUL_AUTH_TOKEN', raising=False)
+    cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
+    # saved lidarr_url is set to the internal one
+    cfg.config['lidarr_url'] = 'http://192.168.1.50:8686'
+    cfg.config['lidarr_api_key'] = 'x' * 32
+    cfg.save_config(dict(cfg.config))
+    app = _app(tmp_path, cfg)
+    with app.test_client() as client:
+        # Different URL than saved, no auth, no allowlist -> rejected
+        r = client.post('/api/test-lidarr',
+                        json={'lidarr_url': 'http://169.254.169.254/latest/meta-data/',
+                              'lidarr_api_key': 'x' * 32})
+        assert r.status_code == 400
+        assert 'allowed' in r.get_data(as_text=True).lower()
+
+
+def test_test_lidarr_allows_saved_url_without_auth(tmp_path, monkeypatch):
+    """When auth is disabled, the configured saved Lidarr URL may still be probed."""
+    monkeypatch.delenv('BLISSFUL_AUTH_TOKEN', raising=False)
+    cfg = ConfigManager(config_file=str(tmp_path / 'config.json'))
+    cfg.config['lidarr_url'] = 'http://192.168.1.50:8686'
+    cfg.config['lidarr_api_key'] = 'x' * 32
+    cfg.save_config(dict(cfg.config))
+    app = _app(tmp_path, cfg)
+    with app.test_client() as client:
+        r = client.post('/api/test-lidarr',
+                        json={'lidarr_url': 'http://192.168.1.50:8686',
+                              'lidarr_api_key': 'x' * 32})
+        # 200/202 expected from stub; not 400/500
+        assert r.status_code in (200, 202)
