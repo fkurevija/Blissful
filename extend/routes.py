@@ -56,7 +56,7 @@ def _configure_meta_tronome(cfg):
 _LIDARR_ALLOWED_HOSTS_ENV = "LIDARR_ALLOWED_HOSTS"
 
 
-def _lidarr_allowed_hosts() -> set:
+def _lidarr_allowed_hosts(config_manager) -> set:
     """Hosts/IPs explicitly allowed for Lidarr testing (env or saved config).
 
     Mirrors meta_tronome.allowed_hosts(). When auth is disabled, only the
@@ -998,7 +998,7 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         # URL or explicit allowlisted hosts. Any LAN client could otherwise
         # point the probe at internal services (cloud metadata, admin panels).
         if not is_enabled(config_manager):
-            allowed_hosts = _lidarr_allowed_hosts()
+            allowed_hosts = _lidarr_allowed_hosts(config_manager)
             if not allowed_hosts and url.rstrip('/') != (saved.get('lidarr_url', '') or '').rstrip('/'):
                 return None, ('Lidarr URL testing requires auth or an explicit '
                               'LIDARR_ALLOWED_HOSTS allowlist when auth is disabled.')
