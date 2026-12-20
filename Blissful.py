@@ -73,180 +73,187 @@ if CLI_ARGS and (CLI_ARGS.json_only or
     logging.disable(logging.CRITICAL)
 
 
-# Initialize Flask app
-app = Flask(__name__)
+def create_app():
+    global app, logger, config_manager, spotify_client, discogs_client, acoustid_client, musicbrainz_client, download_manager, audio_converter, source_manager, auth_manager, library_client, request_manager, album_manager, track_manager, sources_api, system_utils, job_manager, failed_track_cache, failed_imports, wanted_search, _STATIC_VERSION
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+    # Initialize Flask app
+    app = Flask(__name__)
 
-logger.info("=" * 60)
-logger.info("🎵 Blissful - Lidarr Music Downloader")
-logger.info("=" * 60)
-
-# Initialize core managers
-logger.info("📦 Initializing core managers...")
-
-config_manager = ConfigManager()
-_token = get_token(config_manager)
-if _token and len(_token) < MIN_AUTH_TOKEN_LENGTH:
-    logger.critical(
-        "auth_token is shorter than %d characters. Refusing to start: "
-        "short tokens are not accepted as credentials.",
-        MIN_AUTH_TOKEN_LENGTH,
+    # Setup logging
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
     )
-    sys.exit(1)
-if os.environ.get('BLISSFUL_REQUIRE_AUTH', '').strip().lower() in ('1', 'true', 'yes', 'on') and not _token:
-    logger.critical(
-        'BLISSFUL_REQUIRE_AUTH is enabled but auth_token is empty; '
-        'refusing to start an unauthenticated API.'
-    )
-    sys.exit(1)
-if not _token:
-    logger.warning(
-        'AUTH DISABLED: /api/* is open to the network. Set a 32+ character '
-        'auth_token/BLISSFUL_AUTH_TOKEN, or set BLISSFUL_REQUIRE_AUTH=1 '
-        'to refuse to start without authentication.'
-    )
-spotify_client = SpotifyClient(config_manager)
-discogs_client = DiscogsClient(config_manager)
-acoustid_client = AcoustIDClient(config_manager)
-musicbrainz_client = MusicBrainzClient(config_manager)
-try:
-    download_manager = DownloadManager(
-        config_manager=config_manager,
-        spotify_client=spotify_client,
-        discogs_client=discogs_client,
-        acoustid_client=acoustid_client,
-        musicbrainz_client=musicbrainz_client,
-        allowed_target_roots=config_manager.get_config().get('allowed_target_roots'),
-    )
-except ValueError as exc:
-    logger.critical("Invalid allowed_target_roots configuration: %s", exc)
-    sys.exit(1)
-audio_converter = AudioConverter()
-source_manager = SourceManager()
+    logger = logging.getLogger(__name__)
 
-logger.info("✅ Core managers initialized")
+    logger.info("=" * 60)
+    logger.info("🎵 Blissful - Lidarr Music Downloader")
+    logger.info("=" * 60)
 
-# Initialize new modular managers
-logger.info("🔧 Initializing modular managers...")
+    # Initialize core managers
+    logger.info("📦 Initializing core managers...")
 
-auth_manager = AuthManager(config_manager)
-
-# One facade for the whole app: a Lidarr client built from the persisted
-# config (environment fallback). Managers receive the instance and never
-# construct a client per request.
-library_client = LibraryClient(create_lidarr_client(config_manager=config_manager))
-request_manager = RequestManager(config_manager, library_client)
-album_manager = AlbumManager(config_manager, library_client, download_manager, audio_converter)
-track_manager = TrackManager(config_manager, library_client, download_manager, audio_converter)
-sources_api = SourcesAPI(source_manager)
-system_utils = SystemUtils(config_manager)
-job_manager = JobManager(config_manager, album_manager,
-                         storage_path='/app/downloads/jobs.json')
-failed_track_cache = FailedTrackCache(storage_path='config/failed_tracks.json')
-# Failed-import retry and wanted search act on Lidarr's queue, so they keep a
-# Lidarr client. Pass the class (not an instance) so _get_client() reads the
-# current lidarr_url/lidarr_api_key from config on first use, picking up
-# credentials configured after startup via the web UI or env vars.
-failed_imports = FailedImportsRetry(config_manager, LidarrClient,
-                                    download_manager, album_manager, job_manager)
-wanted_search = WantedSearchService(config_manager, LidarrClient,
-                                    gapfill=failed_imports,
-                                    job_manager=job_manager,
-                                    failed_track_cache=failed_track_cache)
-job_manager.wanted_search = wanted_search
-
-logger.info("✅ All modular managers initialized")
-
-# Register the persisted meta-tronome URL/allowlist so a runtime
-# configuration works without env-only allowlists.
-_cfg = config_manager.get_config()
-meta_tronome.configure_allowed_hosts(
-    _cfg.get('meta_tronome_allowed_hosts'),
-    [_cfg.get('meta_tronome_url') or ''] +
-    [u.strip().rstrip('/') for u in str(_cfg.get('meta_tronome_urls') or '').split(',') if u.strip()])
-
-# Restrict CORS: same-origin plus explicitly configured origins (e.g. Lidarr
-# for the userscript). Never fall back to a wildcard.
-def _allowed_origins():
-    origins = set()
-    for value in os.environ.get('BLISSFUL_ALLOWED_ORIGINS', '').split(','):
-        if value.strip():
-            origins.add(value.strip().rstrip('/'))
-    lidarr_url = config_manager.get_setting('lidarr_url', '')
-    if lidarr_url:
-        parsed = urlparse(lidarr_url)
-        if parsed.scheme and parsed.netloc:
-            origins.add(f"{parsed.scheme}://{parsed.netloc}")
-    return origins
-
-
-# Static assets (especially the Wanted tab JS) change often; a mtime-derived
-# query string busts stale browser caches after an image update.
-_STATIC_DIR = Path(__file__).resolve().parent / 'static'
-try:
-    _STATIC_VERSION = max(
-        (int(f.stat().st_mtime) for f in _STATIC_DIR.rglob('*') if f.is_file()),
-        default=0
-    )
-except OSError:
-    _STATIC_VERSION = 0
-
-
-@app.route('/favicon.ico')
-def favicon_ico():
-    return app.send_static_file('favicon.svg')
-
-
-@app.context_processor
-def inject_static_version():
-    return {'static_version': _STATIC_VERSION}
-
-
-@app.after_request
-def _apply_cors(response):
-    origin = request.headers.get('Origin')
-    if not origin:
-        return response
-    origin = origin.rstrip('/')
-    same_origin = urlparse(origin).netloc == request.host
-    if same_origin or origin in _allowed_origins():
-        response.headers['Access-Control-Allow-Origin'] = origin
-        response.headers['Access-Control-Allow-Headers'] = (
-            'Content-Type, Authorization, X-Blissful-Token'
+    config_manager = ConfigManager()
+    _token = get_token(config_manager)
+    if _token and len(_token) < MIN_AUTH_TOKEN_LENGTH:
+        logger.critical(
+            "auth_token is shorter than %d characters. Refusing to start: "
+            "short tokens are not accepted as credentials.",
+            MIN_AUTH_TOKEN_LENGTH,
         )
-        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
-        response.headers['Vary'] = 'Origin'
-    return response
+        sys.exit(1)
+    if os.environ.get('BLISSFUL_REQUIRE_AUTH', '').strip().lower() in ('1', 'true', 'yes', 'on') and not _token:
+        logger.critical(
+            'BLISSFUL_REQUIRE_AUTH is enabled but auth_token is empty; '
+            'refusing to start an unauthenticated API.'
+        )
+        sys.exit(1)
+    if not _token:
+        logger.warning(
+            'AUTH DISABLED: /api/* is open to the network. Set a 32+ character '
+            'auth_token/BLISSFUL_AUTH_TOKEN, or set BLISSFUL_REQUIRE_AUTH=1 '
+            'to refuse to start without authentication.'
+        )
+    spotify_client = SpotifyClient(config_manager)
+    discogs_client = DiscogsClient(config_manager)
+    acoustid_client = AcoustIDClient(config_manager)
+    musicbrainz_client = MusicBrainzClient(config_manager)
+    try:
+        download_manager = DownloadManager(
+            config_manager=config_manager,
+            spotify_client=spotify_client,
+            discogs_client=discogs_client,
+            acoustid_client=acoustid_client,
+            musicbrainz_client=musicbrainz_client,
+            allowed_target_roots=config_manager.get_config().get('allowed_target_roots'),
+        )
+    except ValueError as exc:
+        logger.critical("Invalid allowed_target_roots configuration: %s", exc)
+        sys.exit(1)
+    audio_converter = AudioConverter()
+    source_manager = SourceManager()
+
+    logger.info("✅ Core managers initialized")
+
+    # Initialize new modular managers
+    logger.info("🔧 Initializing modular managers...")
+
+    auth_manager = AuthManager(config_manager)
+
+    # One facade for the whole app: a Lidarr client built from the persisted
+    # config (environment fallback). Managers receive the instance and never
+    # construct a client per request.
+    library_client = LibraryClient(create_lidarr_client(config_manager=config_manager))
+    request_manager = RequestManager(config_manager, library_client)
+    album_manager = AlbumManager(config_manager, library_client, download_manager, audio_converter)
+    track_manager = TrackManager(config_manager, library_client, download_manager, audio_converter)
+    sources_api = SourcesAPI(source_manager)
+    system_utils = SystemUtils(config_manager)
+    job_manager = JobManager(config_manager, album_manager,
+                             storage_path='/app/downloads/jobs.json')
+    failed_track_cache = FailedTrackCache(storage_path='config/failed_tracks.json')
+    # Failed-import retry and wanted search act on Lidarr's queue, so they keep a
+    # Lidarr client. Pass the class (not an instance) so _get_client() reads the
+    # current lidarr_url/lidarr_api_key from config on first use, picking up
+    # credentials configured after startup via the web UI or env vars.
+    failed_imports = FailedImportsRetry(config_manager, LidarrClient,
+                                        download_manager, album_manager, job_manager)
+    wanted_search = WantedSearchService(config_manager, LidarrClient,
+                                        gapfill=failed_imports,
+                                        job_manager=job_manager,
+                                        failed_track_cache=failed_track_cache)
+    job_manager.wanted_search = wanted_search
+
+    logger.info("✅ All modular managers initialized")
+
+    # Register the persisted meta-tronome URL/allowlist so a runtime
+    # configuration works without env-only allowlists.
+    _cfg = config_manager.get_config()
+    meta_tronome.configure_allowed_hosts(
+        _cfg.get('meta_tronome_allowed_hosts'),
+        [_cfg.get('meta_tronome_url') or ''] +
+        [u.strip().rstrip('/') for u in str(_cfg.get('meta_tronome_urls') or '').split(',') if u.strip()])
+
+    # Restrict CORS: same-origin plus explicitly configured origins (e.g. Lidarr
+    # for the userscript). Never fall back to a wildcard.
+    def _allowed_origins():
+        origins = set()
+        for value in os.environ.get('BLISSFUL_ALLOWED_ORIGINS', '').split(','):
+            if value.strip():
+                origins.add(value.strip().rstrip('/'))
+        lidarr_url = config_manager.get_setting('lidarr_url', '')
+        if lidarr_url:
+            parsed = urlparse(lidarr_url)
+            if parsed.scheme and parsed.netloc:
+                origins.add(f"{parsed.scheme}://{parsed.netloc}")
+        return origins
 
 
-# Optional API token gates every /api/ route except /api/health.
-install_auth(app, config_manager)
+    # Static assets (especially the Wanted tab JS) change often; a mtime-derived
+    # query string busts stale browser caches after an image update.
+    _STATIC_DIR = Path(__file__).resolve().parent / 'static'
+    try:
+        _STATIC_VERSION = max(
+            (int(f.stat().st_mtime) for f in _STATIC_DIR.rglob('*') if f.is_file()),
+            default=0
+        )
+    except OSError:
+        _STATIC_VERSION = 0
 
-# Register all API routes
-logger.info("🛣️  Registering API routes...")
-register_routes(
-    app=app,
-    config_manager=config_manager,
-    request_client=library_client,
-    download_manager=download_manager,
-    audio_converter=audio_converter,
-    source_manager=source_manager,
-    auth_manager=auth_manager,
-    request_manager=request_manager,
-    album_manager=album_manager,
-    track_manager=track_manager,
-    sources_api=sources_api,
-    system_utils=system_utils,
-    job_manager=job_manager,
-    wanted_search=wanted_search
-)
-logger.info("✅ All routes registered successfully")
+
+    @app.route('/favicon.ico')
+    def favicon_ico():
+        return app.send_static_file('favicon.svg')
+
+
+    @app.context_processor
+    def inject_static_version():
+        return {'static_version': _STATIC_VERSION}
+
+
+    @app.after_request
+    def _apply_cors(response):
+        origin = request.headers.get('Origin')
+        if not origin:
+            return response
+        origin = origin.rstrip('/')
+        same_origin = urlparse(origin).netloc == request.host
+        if same_origin or origin in _allowed_origins():
+            response.headers['Access-Control-Allow-Origin'] = origin
+            response.headers['Access-Control-Allow-Headers'] = (
+                'Content-Type, Authorization, X-Blissful-Token'
+            )
+            response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+            response.headers['Vary'] = 'Origin'
+        return response
+
+
+    # Optional API token gates every /api/ route except /api/health.
+    install_auth(app, config_manager)
+
+    # Register all API routes
+    logger.info("🛣️  Registering API routes...")
+    register_routes(
+        app=app,
+        config_manager=config_manager,
+        request_client=library_client,
+        download_manager=download_manager,
+        audio_converter=audio_converter,
+        source_manager=source_manager,
+        auth_manager=auth_manager,
+        request_manager=request_manager,
+        album_manager=album_manager,
+        track_manager=track_manager,
+        sources_api=sources_api,
+        system_utils=system_utils,
+        job_manager=job_manager,
+        wanted_search=wanted_search
+    )
+    logger.info("✅ All routes registered successfully")
+    return app
+
+
+app = create_app()
 
 if __name__ == '__main__':
     args = CLI_ARGS
