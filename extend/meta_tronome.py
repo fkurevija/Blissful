@@ -243,12 +243,17 @@ def pinned_request(method: str, url: str, *,
     ip = _pinned_ips(host, port)[0]
 
     path = parsed.path or "/"
-    query = parsed.query
+    # Parse existing query params from the URL and merge with `params`
+    # instead of naively concatenating, which would duplicate query keys
+    # on the wire (e.g. ?foo=bar in path and foo=bar in params ->
+    # ?foo=bar&foo=baz). `params` takes precedence over URL query params.
+    query_params = list(urllib.parse.parse_qsl(parsed.query, keep_blank_values=True))
     if params is not None:
-        encoded = urllib.parse.urlencode(params, doseq=True)
-        query = f"{query}&{encoded}" if query else encoded
-    if query:
-        path = f"{path}?{query}"
+        param_keys = {k for k in params}
+        query_params = [(k, v) for k, v in query_params if k not in param_keys]
+        query_params.extend(params.items())
+    if query_params:
+        path = f"{path}?{urllib.parse.urlencode(query_params, doseq=True)}"
 
     merged_headers = dict(headers or {})
     merged_headers.setdefault("Accept-Encoding", "identity")
