@@ -10,6 +10,21 @@ class DocumentationViewer {
         this.init();
     }
 
+    /**
+     * Stable fragment id per doc, so sidebar links target real sections
+     * (href="#getting-started") instead of href="#", and doc sections stay
+     * directly linkable via the URL hash. marked.js heading ids are derived
+     * from heading text; these ids pin each doc's first heading instead.
+     */
+    static DOC_FRAGMENTS = {
+        README: 'overview',
+        'getting-started': 'getting-started',
+        configuration: 'configuration',
+        'youtube-login': 'youtube-login',
+        'request-system': 'request-system',
+        troubleshooting: 'troubleshooting',
+    };
+
     init() {
         // Wait for marked.js to load, or use fallback
         if (typeof marked === 'undefined') {
@@ -30,7 +45,12 @@ class DocumentationViewer {
         }
 
         this.setupEventListeners();
-        this.loadDocument('README'); // Load initial document
+
+        // Honor an initial hash so a doc opened via URL lands on its section.
+        const fragment = location.hash.replace(/^#/, '');
+        const docName = Object.keys(DocumentationViewer.DOC_FRAGMENTS).find(
+            key => DocumentationViewer.DOC_FRAGMENTS[key] === fragment);
+        this.loadDocument(docName ? docName : 'README'); // Load initial document
     }
 
     setupEventListeners() {
@@ -48,6 +68,47 @@ class DocumentationViewer {
                 e.target.classList.add('active');
             }
         });
+
+        // Keep doc sections directly linkable: back/forward navigation and
+        // direct hash URLs load the matching doc or scroll to its section.
+        window.addEventListener('hashchange', () => {
+            const fragment = location.hash.replace(/^#/, '');
+            if (!fragment) {
+                return;
+            }
+            const docName = Object.keys(DocumentationViewer.DOC_FRAGMENTS).find(
+                key => DocumentationViewer.DOC_FRAGMENTS[key] === fragment);
+            if (docName && docName !== this.currentDoc) {
+                this.loadDocument(docName);
+            } else {
+                const el = document.getElementById(fragment);
+                if (el) {
+                    el.scrollIntoView({ block: 'start' });
+                }
+            }
+        });
+    }
+
+    // Pin the rendered doc to its stable fragment id, scroll to the section,
+    // and rewrite the URL hash (no page navigation) so the section is
+    // directly linkable and survives reload and back/forward.
+    anchorDoc(docName, viewer) {
+        const fragment = DocumentationViewer.DOC_FRAGMENTS[docName];
+        if (!fragment) {
+            return;
+        }
+        // marked.js derives heading ids from heading text; override the first
+        // heading's id so the fragment always resolves to this doc's section.
+        const first = viewer.querySelector('h1, h2');
+        if (first) {
+            first.id = fragment;
+        }
+        const target = viewer.querySelector('#' + fragment) || first;
+        if (target) {
+            target.scrollIntoView({ block: 'start' });
+        }
+        history.replaceState(null, document.title,
+                             location.pathname + '#' + fragment + location.search);
     }
 
     async loadDocument(docName) {
@@ -88,6 +149,10 @@ class DocumentationViewer {
             
             // Render markdown
             this.renderMarkdown(markdown, viewer);
+
+            // Pin the doc to its stable fragment id so the rendered section is
+            // scrollable and directly linkable via the URL hash.
+            this.anchorDoc(docName, viewer);
 
         } catch (error) {
             console.error('Error loading documentation:', error);
