@@ -400,6 +400,7 @@ header h1 {
 /* Tabs - Modern Redesign */
 .tabs {
     display: flex;
+    flex-wrap: wrap;
     justify-content: safe center;
     gap: 8px;
     margin-bottom: -2px;

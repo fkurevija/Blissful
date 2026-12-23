@@ -496,6 +496,19 @@ async function checkYouTubeLoginStatus() {
                 el.textContent = 'Not signed in.';
             }
         });
+
+        // The optional YouTube login browser sidecar is usually not running.
+        // Disable the buttons instead of leaving them as silent no-ops: a
+        // click previously produced no modal, no navigation, no feedback.
+        document.querySelectorAll('.youtube-login-btn').forEach(btn => {
+            const disabled = !data.available;
+            if (btn.disabled !== disabled) {
+                btn.disabled = disabled;
+                btn.title = disabled
+                    ? 'YouTube login browser is not running. Start the optional youtube-login compose profile to sign in.'
+                    : '';
+            }
+        });
     } catch (e) {
         document.querySelectorAll('.youtube-login-status').forEach(el => {
             el.textContent = 'Login status unavailable.';
