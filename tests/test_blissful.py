@@ -845,6 +845,154 @@ def test_stale_cleanup_deletes_only_after_import(tmp_path, monkeypatch):
     assert calls.count(('gapfill', 10, True, 'stale-cleanup')) == 2
 
 
+def test_cleanup_dry_run_flagged_in_last_activity(tmp_path):
+    """A dry run must not be indistinguishable from a real successful run.
+
+    The status endpoint's last_activity snapshot carries dry_run and the
+    FINAL counts: finish() snapshots the active state, so counts never
+    flushed at the end of a run would read as their phase-start zeros.
+    """
+    class Client:
+        def get_all_queue_records(self, page_size=200):
+            return [{'id': 11, 'albumId': 10, 'downloadId': 'd1',
+                     'title': 'Stalled album',
+                     'errorMessage': 'The download is stalled with no connections'}]
+
+        def get_album(self, aid):
+            return {'title': 'Stalled album', 'artist': {'artistName': 'A'}}
+
+        def get_album_tracks(self, aid):
+            return [{'id': 1, 'hasFile': False}]
+
+    class Gapfill:
+        def gapfill_album(self, *args, **kwargs):
+            raise AssertionError('a dry run must never gap-fill')
+
+    svc = _wanted_service(tmp_path, client=Client(), gapfill=Gapfill())
+    report = svc.cleanup_stale(apply=False)
+    assert report['applied'] is False
+    assert report['counts']['searched'] == 1
+
+    last_activity = svc.get_last_activity()
+    assert last_activity['dry_run'] is True
+    assert last_activity['status'] == 'completed'
+    assert last_activity['searched'] == 1
+    assert last_activity['skipped'] == 0
+    assert last_activity['errors'] == 0
+
+
+def test_cleanup_apply_run_last_activity_not_dry(tmp_path, monkeypatch):
+    import extend.wanted_search as wanted_mod
+    monkeypatch.setattr(wanted_mod.time, 'sleep', lambda *a, **k: None)
+
+    class Client:
+        def get_all_queue_records(self, page_size=200):
+            return [{'id': 11, 'albumId': 10, 'downloadId': 'd1',
+                     'title': 'Stalled album',
+                     'errorMessage': 'The download is stalled with no connections'}]
+
+        def get_album(self, aid):
+            return {'title': 'Stalled album', 'artist': {'artistName': 'A'}}
+
+        def get_album_tracks(self, aid):
+            return [{'id': 1, 'hasFile': False}]
+
+        def delete_queue_item(self, rid, **kwargs):
+            return {'success': True}
+
+    class Gapfill:
+        def gapfill_album(self, aid, apply=True, source='', progress=None, **kwargs):
+            return {'status': 'succeeded', 'imported': 1}
+
+    svc = _wanted_service(tmp_path, client=Client(), gapfill=Gapfill())
+    report = svc.cleanup_stale(apply=True, wait_minutes=1)
+    assert report['counts']['deleted'] == 1
+
+    last_activity = svc.get_last_activity()
+    assert last_activity['dry_run'] is False
+    assert last_activity['cancelled'] is False
+    assert last_activity['imported'] == 1
+    assert last_activity['deleted'] == 1
+
+
+def test_cleanup_cancelled_run_reports_cancelled(tmp_path, monkeypatch):
+    """A run cancelled mid-flight must report 'cancelled', not 'completed'.
+
+    The cancel event set during album 1's gap-fill breaks the loop at album
+    2; the final active status, the job status, and the job result all say
+    cancelled, and the cancelled run is not queued for retry.
+    """
+    import extend.wanted_search as wanted_mod
+    from extend.job_manager import JobManager
+    from extend.wanted_search import WantedSearchService
+    monkeypatch.setattr(wanted_mod.time, 'sleep', lambda *a, **k: None)
+
+    class Config:
+        def get_config(self):
+            return {
+                'prefer_blissful_for_stale': True,
+                'stale_cleanup_remove_from_client': True,
+            }
+
+        def get_setting(self, key, default=None):
+            return default
+
+    class Albums:
+        def download_album(self, **kwargs):
+            return {'success': True}
+
+    class Client:
+        def get_all_queue_records(self, page_size=200):
+            return [
+                {'id': 11, 'albumId': 10, 'downloadId': 'd1', 'title': 'A',
+                 'errorMessage': 'The download is stalled with no connections'},
+                {'id': 12, 'albumId': 20, 'downloadId': 'd2', 'title': 'B',
+                 'errorMessage': 'The download is stalled with no connections'},
+            ]
+
+        def get_album(self, aid):
+            return {'title': 'Album %s' % aid, 'artist': {'artistName': 'A'}}
+
+        def get_album_tracks(self, aid):
+            return [{'id': 1, 'hasFile': False}]
+
+        def delete_queue_item(self, rid, **kwargs):
+            return {'success': True}
+
+    service_holder = []
+    cancelled_once = {'done': False}
+
+    class Gapfill:
+        def gapfill_album(self, aid, apply=True, source='', progress=None, **kwargs):
+            if not cancelled_once['done']:
+                cancelled_once['done'] = True
+                service_holder[0].cancel_active(kind='cleanup')
+            return {'status': 'succeeded', 'imported': 1}
+
+    job_manager = JobManager(Config(), Albums(), str(tmp_path / 'jobs.json'))
+    svc = WantedSearchService(Config(), object(), str(tmp_path / 'state.json'),
+                              gapfill=Gapfill(), job_manager=job_manager)
+    svc._client = Client()
+    service_holder.append(svc)
+
+    report = svc.cleanup_stale(apply=True, wait_minutes=1)
+    assert report.get('cancelled') is True
+    # Album 1 completed before the cancel landed; album 2 was never touched.
+    assert report['counts']['imported'] == 1
+
+    last_activity = svc.get_last_activity()
+    assert last_activity['status'] == 'cancelled'
+    assert last_activity['cancelled'] is True
+
+    cleanup_jobs = [j for j in job_manager.list_jobs(include_children=True)
+                    if j.get('kind') == 'cleanup']
+    assert cleanup_jobs, 'the cleanup run must be recorded as a job'
+    job = cleanup_jobs[-1]
+    assert job['status'] == 'cancelled'
+    assert job['result']['cancelled'] is True
+    assert job['result']['dry_run'] is False
+
+
 def test_get_stale_resolves_album_metadata_from_lidarr(tmp_path):
     """Queue rows carry only albumId; stale list must show artist/album.
 
