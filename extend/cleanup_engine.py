@@ -410,20 +410,47 @@ def _cleanup_impl(self, record_ids=None, apply=False, wait_minutes=10,
     report['counts'] = {key: len(report[key]) for key in
                         ('scanned', 'searched', 'imported', 'deleted',
                          'kept', 'skipped', 'errors')}
-    self._finish_active('completed' if not report['errors'] else 'completed with errors',
-                        kind=CLEANUP)
+    counts = report.get('counts') or {}
+    cancelled = bool(report.get('cancelled'))
+    if cancelled:
+        final_status = 'cancelled'
+    else:
+        final_status = 'completed' if not report['errors'] else 'completed with errors'
+
+    # Flush the final counts and run flags into the active state BEFORE
+    # finishing it: finish() snapshots whatever the state holds, so anything
+    # not written here stays at its phase-start value (the classic "skipped:
+    # 0" after a run that actually skipped albums). dry_run keeps a preview
+    # run distinguishable from a real successful one everywhere the status
+    # API and the job list report it; cancelled keeps an aborted run from
+    # reading as 'completed'.
+    self._set_active(kind=CLEANUP, phase=final_status,
+                     dry_run=not apply, cancelled=cancelled,
+                     **{key: counts.get(key, 0) for key in
+                        ('scanned', 'searched', 'imported', 'deleted',
+                         'kept', 'skipped', 'errors')})
+    self._finish_active(final_status, kind=CLEANUP)
 
     if cleanup_job_id:
-        counts = report.get('counts') or {}
         cleanup_reason = ('; '.join(report['errors'][:2])[:200]
                           if report.get('errors') else None)
+        if cancelled:
+            cleanup_reason = ('run cancelled' +
+                              (f'; {cleanup_reason}' if cleanup_reason else ''))
         cleanup_result = {'command': 'stale-cleanup',
+                          'dry_run': not apply,
+                          'cancelled': cancelled,
                           'imported': counts.get('imported', 0),
                           'deleted': counts.get('deleted', 0),
                           'kept': counts.get('kept', 0),
                           'skipped': counts.get('skipped', 0)}
+        # A cancelled run must never be retried: with the cancel event set,
+        # _finish_job records 'cancelled'; should the event ever be cleared,
+        # failed=False keeps the run out of the retry queue and lands it as
+        # an honest 'failed' instead.
         self._finish_job(cleanup_job_id, job_progress,
-                         not bool(report.get('errors')), bool(report.get('errors')),
+                         (not bool(report.get('errors'))) and not cancelled,
+                         bool(report.get('errors')) and not cancelled,
                          cleanup_reason, cleanup_result, kind=CLEANUP)
 
     return report

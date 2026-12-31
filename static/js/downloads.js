@@ -46,7 +46,13 @@ function jobLabel(job) {
         if (firstTrack && firstTrack.title) return firstTrack.title;
     }
     if (artist && album) return `${artist} — ${album}`;
-    if (payload.mode === 'stale-cleanup') return 'Stale torrent cleanup';
+    if (payload.mode === 'stale-cleanup') {
+        // The job payload records apply at enqueue time, so a preview run is
+        // labeled as such in the job list instead of reading as a real run.
+        return payload.apply === false
+            ? 'Stale torrent cleanup (dry run)'
+            : 'Stale torrent cleanup';
+    }
     if (payload.mode === 'all' || payload.mode === 'selected') return 'Wanted search';
     return album || artist || job.dedupe_key || job.id;
 }
