@@ -850,12 +850,7 @@ class DownloadManager:
     # Source construction
     # ------------------------------------------------------------------
     def _build_source_list(self, search_query: str, priorities: list) -> list:
-        """
-        Build ordered source list based on priorities.
-
-        Spotify is a metadata provider only - it is never a download source
-        and never falls back to a YouTube search here.
-        """
+        """Build ordered source list based on priorities."""
         sources = []
 
         for priority in priorities:
@@ -864,81 +859,85 @@ class DownloadManager:
 
             name = priority.get('name', '').lower()
             search = priority.get('search', '').lower()
+            prefix = priority.get('prefix')
+            template = priority.get('template')
+            disabled = priority.get('disabled', False)
 
-            # YouTube and YouTube Music share the same yt-dlp options.
-            if 'youtube' in name or 'youtube.com' in search:
-                if 'music' in name or 'music.youtube' in search:
-                    clean_query = search_query.replace('"', '').replace("'", '').strip()
-                    sources.append(f"{self._search_prefix('ytsearch')}{clean_query} site:music.youtube.com")
-                else:
+            # If disabled, skip this entry
+            if disabled:
+                continue
+
+            # Allow config-driven source prefixes/templates.
+            # If a priority entry specifies a prefix/template, use it directly
+            # instead of matching against the hard-coded if/elif chain below.
+            if prefix is not None and template is not None:
+                # custom_url prefix: substitute {query} into the template
+                q = search_query.replace('"', '').replace("'", '').strip()
+                sources.append(template.replace('{query}', q))
+                continue
+
+            if prefix is not None:
+                # Standard yt-dlp search prefix (ytsearch, scsearch, dzsearch, etc.)
+                q = search_query.replace('"', '').replace("'", '').strip()
+                count = int(float(self._cfg('search_results_per_source', 3)))
+                sources.append(f"{prefix}{min(10, max(1, count))}:{q}")
+                continue
+
+        # --- SOURCE REGISTRY SEARCH ---
+        query_lower = search_query.lower()
+        for entry in SOURCE_REGISTRY:
+            matched = any(term in query_lower for term in entry["search_terms"])
+            if not matched:
+                continue
+
+            # Skip metadata-only sources (they don't provide downloadable audio)
+            if not entry.get("download_capable", True):
+                continue
+
+            # Rate limiting: medium-risk sources get fewer results per source
+            risk = entry.get("anti_scraping_risk", "low")
+            if risk in ("medium", "high", "very_high"):
+                count = int(float(self._cfg('search_results_per_source', 3)))
+                count = max(1, count // 2)  # halve results for medium-risk sources
+            else:
+                count = int(float(self._cfg('search_results_per_source', 3)))
+
+            if entry["prefix"] is not None and entry["template"] is not None:
+                q = search_query.replace('"', '').replace("'", '').strip()
+                sources.append(entry["template"].replace('{query}', q))
+            elif entry["prefix"] is not None:
+                q = search_query.replace('"', '').replace("'", '').strip()
+                sources.append(f"{entry['prefix']}{min(10, max(1, count))}:{q}")
+            elif entry["template"] is not None:
+                q = search_query.replace('"', '').replace("'", '').strip()
+                sources.append(entry["template"].replace('{query}', q))
+            else:
+                name_lower = entry["name"]
+                if 'youtube' in name_lower or 'music' in name_lower:
                     sources.append(f"{self._search_prefix('ytsearch')}{search_query}")
-
-            # SoundCloud
-            elif 'soundcloud' in name or 'soundcloud.com' in search:
-                sources.append(f"{self._search_prefix('scsearch')}{search_query}")
-
-            # Bandcamp: resolved to a real track/album URL at download time.
-            elif 'bandcamp' in name or 'bandcamp.com' in search:
-                sources.append(f"bandcamp:{search_query}")
-
-            # Spotify: metadata only - intentionally no download source here.
-            elif 'spotify' in name or 'spotify.com' in search:
-                continue
-
-            # Discogs/AcoustID: metadata only - never download sources.
-            elif ('discog' in name or 'discogs.com' in search
-                  or 'acoustid' in name or 'acoustid.org' in search
-                  or 'musicbrainz' in name or 'musicbrainz.org' in search):
-                continue
-
-            # Apple Music
-            elif 'apple' in name or 'apple.com' in search:
-                sources.append(f"{self._search_prefix('ytsearch')}{search_query} apple music")
-
-            # Deezer
-            elif 'deezer' in name or 'deezer.com' in search:
-                sources.append(f"{self._search_prefix('dzsearch')}{search_query}")
-                sources.append(f"{self._search_prefix('ytsearch')}{search_query} deezer")
-
-            # Tidal
-            elif 'tidal' in name or 'tidal.com' in search:
-                sources.append(f"{self._search_prefix('ytsearch')}{search_query} tidal")
-
-            # Mixcloud
-            elif 'mixcloud' in name or 'mixcloud.com' in search:
-                sources.append(f"https://www.mixcloud.com/search/?q={search_query.replace(' ', '+')}")
-
-            # Archive.org
-            elif 'archive' in name or 'archive.org' in search:
-                sources.append(f"https://archive.org/search.php?query={search_query.replace(' ', '+')}&and[]=mediatype:audio")
-
-            # Jamendo
-            elif 'jamendo' in name or 'jamendo.com' in search:
-                sources.append(f"{self._search_prefix('ytsearch')}{search_query} jamendo")
-
-            # Free Music Archive
-            elif 'freemusicarchive' in name or 'freemusicarchive.org' in search:
-                sources.append(f"{self._search_prefix('ytsearch')}{search_query} free music archive")
-
-            # Audiomack
-            elif 'audiomack' in name or 'audiomack.com' in search:
-                sources.append(f"https://audiomack.com/search?q={search_query.replace(' ', '+')}")
-
-            # Vimeo
-            elif 'vimeo' in name or 'vimeo.com' in search:
-                sources.append(f"https://vimeo.com/search?q={search_query.replace(' ', '+')}")
-
-            # Dailymotion
-            elif 'dailymotion' in name or 'dailymotion.com' in search:
-                sources.append(f"https://www.dailymotion.com/search/{search_query.replace(' ', '+')}")
-
-            # TikTok
-            elif 'tiktok' in name or 'tiktok.com' in search:
-                sources.append(f"{self._search_prefix('ytsearch')}{search_query} tiktok")
-
-            # Reverbnation
-            elif 'reverbnation' in name or 'reverbnation.com' in search:
-                sources.append(f"{self._search_prefix('ytsearch')}{search_query} reverbnation")
+                elif 'soundcloud' in name_lower:
+                    sources.append(f"{self._search_prefix('scsearch')}{search_query}")
+                elif 'bandcamp' in name_lower:
+                    sources.append(f"bandcamp:{search_query}")
+                elif 'archive' in name_lower:
+                    sources.append(f"https://archive.org/search.php?query={search_query.replace(' ', '+')}&and[]=mediatype:audio")
+                elif 'audiomack' in name_lower:
+                    sources.append(f"https://audiomack.com/search?q={search_query.replace(' ', '+')}")
+                elif 'vimeo' in name_lower:
+                    sources.append(f"https://vimeo.com/search?q={search_query.replace(' ', '+')}")
+                elif 'dailymotion' in name_lower:
+                    sources.append(f"https://www.dailymotion.com/search/{search_query.replace(' ', '+')}")
+                elif 'tiktok' in name_lower:
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query} tiktok")
+                elif 'reverbnation' in name_lower:
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query} reverbnation")
+                elif 'mixcloud' in name_lower:
+                    sources.append(f"https://www.mixcloud.com/search/?q={search_query.replace(' ', '+')}")
+                elif 'apple-music' in name_lower:
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query} apple music")
+                elif 'deezer' in name_lower:
+                    sources.append(f"{self._search_prefix('dzsearch')}{search_query}")
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query} deezer")
 
         # If no sources were added, add default fallbacks
         if not sources:
@@ -1202,3 +1201,146 @@ class DownloadManager:
             'And many more supported by yt-dlp',
             'Spotify (metadata provider via SpotifyClient; not a download source)',
         ]
+
+
+# SOURCE REGISTRY — data-driven source definitions.
+# Each entry maps a source name to its search pattern and capabilities.
+# Adding/removing sources is now a registry edit, not a code change.
+SOURCE_REGISTRY = [
+    # Download-capable sources
+    # Low-risk sources
+    {
+        "name": "youtube-music",
+        "search_terms": ["youtube", "music.youtube", "ytsearch"],
+        "prefix": "ytsearch",
+        "template": None,
+        "download_capable": True,
+        "anti_scraping_risk": "low",
+    },
+    {
+        "name": "bandcamp",
+        "search_terms": ["bandcamp", "bandcamp.com"],
+        "prefix": None,
+        "template": "bandcamp:{query}",
+        "download_capable": True,
+        "anti_scraping_risk": "low",
+    },
+    {
+        "name": "archive-org",
+        "search_terms": ["archive.org"],
+        "prefix": "custom_url",
+        "template": "https://archive.org/search.php?query={query}&and[]=mediatype:audio",
+        "download_capable": True,
+        "anti_scraping_risk": "low",
+    },
+    {
+        "name": "mixcloud",
+        "search_terms": ["mixcloud", "mixcloud.com"],
+        "prefix": None,
+        "template": "https://www.mixcloud.com/search/?q={query}",
+        "download_capable": True,
+        "anti_scraping_risk": "low",
+    },
+    # Medium-risk sources (rate limited via config)
+    {
+        "name": "soundcloud",
+        "search_terms": ["soundcloud", "scsearch"],
+        "prefix": "scsearch",
+        "template": None,
+        "download_capable": True,
+        "anti_scraping_risk": "medium",
+    },
+    {
+        "name": "audmack",
+        "search_terms": ["audiomack", "audiomack.com"],
+        "prefix": "custom_url",
+        "template": "https://audiomack.com/search?q={query}",
+        "download_capable": True,
+        "anti_scraping_risk": "medium",
+    },
+    {
+        "name": "dailymotion",
+        "search_terms": ["dailymotion", "dailymotion.com"],
+        "prefix": None,
+        "template": "https://www.dailymotion.com/search/{query}",
+        "download_capable": True,
+        "anti_scraping_risk": "medium",
+    },
+    {
+        "name": "vimeo",
+        "search_terms": ["vimeo", "vimeo.com"],
+        "prefix": None,
+        "template": "https://vimeo.com/search?q={query}",
+        "download_capable": True,
+        "anti_scraping_risk": "medium",
+    },
+    {
+        "name": "tiktok",
+        "search_terms": ["tiktok"],
+        "prefix": "ytsearch",
+        "template": "{query} tiktok",
+        "download_capable": True,
+        "anti_scraping_risk": "medium",
+    },
+    {
+        "name": "reverbnation",
+        "search_terms": ["reverbnation"],
+        "prefix": "ytsearch",
+        "template": "{query} reverbnation",
+        "download_capable": True,
+        "anti_scraping_risk": "medium",
+    },
+    {
+        "name": "apple-music",
+        "search_terms": ["apple", "apple.com"],
+        "prefix": "ytsearch",
+        "template": "{query} apple music",
+        "download_capable": True,
+        "anti_scraping_risk": "medium",
+    },
+    {
+        "name": "deezer",
+        "search_terms": ["deezer", "deezer.com"],
+        "prefix": "dzsearch",
+        "template": "{query} deezer",
+        "download_capable": True,
+        "anti_scraping_risk": "medium",
+    },
+    # Metadata-only sources (never used for downloading)
+    {
+        "name": "spotify",
+        "search_terms": ["spotify", "spotify.com"],
+        "prefix": None,
+        "template": None,
+        "download_capable": False,
+        "anti_scraping_risk": "low",
+        "metadata_provider": True,
+    },
+    {
+        "name": "discogs",
+        "search_terms": ["discogs", "discogs.com"],
+        "prefix": None,
+        "template": None,
+        "download_capable": False,
+        "anti_scraping_risk": "low",
+        "metadata_provider": True,
+    },
+    {
+        "name": "musicbrainz",
+        "search_terms": ["musicbrainz", "musicbrainz.org"],
+        "prefix": None,
+        "template": None,
+        "download_capable": False,
+        "anti_scraping_risk": "low",
+        "metadata_provider": True,
+    },
+    {
+        "name": "acoustid",
+        "search_terms": ["acoustid", "acoustid.org"],
+        "prefix": None,
+        "template": None,
+        "download_capable": False,
+        "anti_scraping_risk": "low",
+        "metadata_provider": True,
+    },
+]
