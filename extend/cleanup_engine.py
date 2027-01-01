@@ -147,10 +147,10 @@ def _remove_stale_queue_records(self, client, records, report,
             report['kept'].append(record_id)
             continue
         report['deleted'].append(record_id)
-    self._set_active(deleted=len(report['deleted']),
-                     kept=len(report['kept']),
-                     errors=len(report['errors']),
-                     skipped=len(report['skipped']))
+    self._set_active(kind=CLEANUP, deleted=len(report['deleted']),
+                         kept=len(report['kept']),
+                         errors=len(report['errors']),
+                         skipped=len(report['skipped']))
 
 
 def _cleanup_impl(self, record_ids=None, apply=False, wait_minutes=10,
