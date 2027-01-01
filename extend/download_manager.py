@@ -872,68 +872,103 @@ class DownloadManager:
                 continue
 
             # Allow config-driven source prefixes/templates.
+            # If a priority entry specifies a prefix/template, use it directly
+            # instead of matching against the hard-coded if/elif chain below.
             if prefix is not None and template is not None:
-                q = search_query.replace('"', "").replace("'", "").strip()
+                # custom_url prefix: substitute {query} into the template
+                q = search_query.replace('"', '').replace("'", '').strip()
                 sources.append(template.replace('{query}', q))
                 continue
 
             if prefix is not None:
-                q = search_query.replace('"', "").replace("'", "").strip()
+                # Standard yt-dlp search prefix (ytsearch, scsearch, dzsearch, etc.)
+                q = search_query.replace('"', '').replace("'", '').strip()
                 count = int(float(self._cfg('search_results_per_source', 3)))
                 sources.append(f"{prefix}{min(10, max(1, count))}:{q}")
                 continue
 
-            # --- SOURCE REGISTRY SEARCH ---
-            query_lower = search_query.lower()
-            for entry in SOURCE_REGISTRY:
-                matched = any(term in query_lower for term in entry["search_terms"])
-                if not matched:
-                    continue
+        # --- SOURCE REGISTRY SEARCH ---
+        # First, match enabled priorities against registry by name/search terms
+        priority_names = set()
+        priority_searches = set()
+        for priority in priorities:
+            if not priority.get('enabled', True):
+                continue
+            priority_names.add(priority.get('name', '').lower())
+            priority_searches.add(priority.get('search', '').lower())
 
-                # Rate limiting: medium-risk sources get fewer results per source
-                risk = entry.get("anti_scraping_risk", "low")
-                if risk in ("medium", "high", "very_high"):
-                    count = int(float(self._cfg('search_results_per_source', 3)))
-                    count = max(1, count // 2)  # halve results for medium-risk sources
-                else:
-                    count = int(float(self._cfg('search_results_per_source', 3)))
+        query_lower = search_query.lower()
+        for entry in SOURCE_REGISTRY:
+            matched = any(term in query_lower for term in entry["search_terms"])
+            # Also match if priority name or search matches this registry entry
+            if not matched:
+                entry_name = entry["name"].lower()
+                matched = (entry_name in priority_names or
+                           any(entry_name in s for s in priority_searches) or
+                           any(term in ' '.join(priority_names | priority_searches) for term in entry["search_terms"]))
+            if not matched:
+                continue
 
-                if entry["prefix"] is not None and entry["template"] is not None:
-                    q = search_query.replace('"', "").replace("'", "").strip()
-                    sources.append(entry["template"].replace('{query}', q))
-                elif entry["prefix"] is not None:
-                    q = search_query.replace('"', "").replace("'", "").strip()
-                    sources.append(f"{entry['prefix']}{min(10, max(1, count))}:{q}")
-                elif entry["template"] is not None:
-                    q = search_query.replace('"', "").replace("'", "").strip()
-                    sources.append(entry["template"].replace('{query}', q))
-                else:
-                    name_lower = entry["name"]
-                    if 'youtube' in name_lower or 'music' in name_lower:
-                        sources.append(f"{self._search_prefix('ytsearch')}{search_query}")
-                    elif 'soundcloud' in name_lower:
-                        sources.append(f"{self._search_prefix('scsearch')}{search_query}")
-                    elif 'bandcamp' in name_lower:
-                        sources.append(f"bandcamp:{search_query}")
-                    elif 'archive' in name_lower:
-                        sources.append(f"https://archive.org/search.php?query={search_query.replace(' ', '+')}&and[]=mediatype:audio")
-                    elif 'audiomack' in name_lower:
-                        sources.append(f"https://audiomack.com/search?q={search_query.replace(' ', '+')}")
-                    elif 'vimeo' in name_lower:
-                        sources.append(f"https://vimeo.com/search?q={search_query.replace(' ', '+')}")
-                    elif 'dailymotion' in name_lower:
-                        sources.append(f"https://www.dailymotion.com/search/{search_query.replace(' ', '+')}")
-                    elif 'tiktok' in name_lower:
-                        sources.append(f"{self._search_prefix('ytsearch')}{search_query} tiktok")
-                    elif 'reverbnation' in name_lower:
-                        sources.append(f"{self._search_prefix('ytsearch')}{search_query} reverbnation")
-                    elif 'mixcloud' in name_lower:
-                        sources.append(f"https://www.mixcloud.com/search/?q={search_query.replace(' ', '+')}")
-                    elif 'apple-music' in name_lower:
-                        sources.append(f"{self._search_prefix('ytsearch')}{search_query} apple music")
-                    elif 'deezer' in name_lower:
-                        sources.append(f"{self._search_prefix('dzsearch')}{search_query}")
-                        sources.append(f"{self._search_prefix('ytsearch')}{search_query} deezer")
+            # Skip metadata-only sources (they don't provide downloadable audio)
+            if not entry.get("download_capable", True):
+                continue
+
+            # Rate limiting: medium-risk sources get fewer results per source
+            risk = entry.get("anti_scraping_risk", "low")
+            if risk in ("medium", "high", "very_high"):
+                count = int(float(self._cfg('search_results_per_source', 3)))
+                count = max(1, count // 2)  # halve results for medium-risk sources
+            else:
+                count = int(float(self._cfg('search_results_per_source', 3)))
+
+            if entry["prefix"] is not None and entry["template"] is not None:
+                q = search_query.replace('"', '').replace("'", '').strip()
+                sources.append(entry["template"].replace('{query}', q))
+            elif entry["prefix"] is not None:
+                q = search_query.replace('"', '').replace("'", '').strip()
+                sources.append(f"{entry['prefix']}{min(10, max(1, count))}:{q}")
+                # Add fallback if specified
+                fallback = entry.get("fallback")
+                if fallback:
+                    fb_prefix = fallback.get("prefix")
+                    fb_template = fallback.get("template")
+                    fb_query = fallback.get("query", "{query}")
+                    if fb_prefix is not None:
+                        fb_q = fb_query.replace("{query}", q)
+                        sources.append(f"{fb_prefix}{min(10, max(1, count))}:{fb_q}")
+                    elif fb_template is not None:
+                        fb_q = fb_query.replace("{query}", q)
+                        sources.append(fb_template.replace("{query}", fb_q))
+            elif entry["template"] is not None:
+                q = search_query.replace('"', '').replace("'", '').strip()
+                sources.append(entry["template"].replace('{query}', q))
+            else:
+                name_lower = entry["name"]
+                if 'youtube' in name_lower or 'music' in name_lower:
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query}")
+                elif 'soundcloud' in name_lower:
+                    sources.append(f"{self._search_prefix('scsearch')}{search_query}")
+                elif 'bandcamp' in name_lower:
+                    sources.append(f"bandcamp:{search_query}")
+                elif 'archive' in name_lower:
+                    sources.append(f"https://archive.org/search.php?query={search_query.replace(' ', '+')}&and[]=mediatype:audio")
+                elif 'audiomack' in name_lower:
+                    sources.append(f"https://audiomack.com/search?q={search_query.replace(' ', '+')}")
+                elif 'vimeo' in name_lower:
+                    sources.append(f"https://vimeo.com/search?q={search_query.replace(' ', '+')}")
+                elif 'dailymotion' in name_lower:
+                    sources.append(f"https://www.dailymotion.com/search/{search_query.replace(' ', '+')}")
+                elif 'tiktok' in name_lower:
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query} tiktok")
+                elif 'reverbnation' in name_lower:
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query} reverbnation")
+                elif 'mixcloud' in name_lower:
+                    sources.append(f"https://www.mixcloud.com/search/?q={search_query.replace(' ', '+')}")
+                elif 'apple-music' in name_lower:
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query} apple music")
+                elif 'deezer' in name_lower:
+                    sources.append(f"{self._search_prefix('dzsearch')}{search_query}")
+                    sources.append(f"{self._search_prefix('ytsearch')}{search_query} deezer")
 
         # If no sources were added, add default fallbacks
         if not sources:
@@ -944,10 +979,7 @@ class DownloadManager:
 
         return sources
 
-
     # ------------------------------------------------------------------
-    # Download execution
-    # ------------------------------------------------------------------    # ------------------------------------------------------------------
     # Download execution
     # ------------------------------------------------------------------
     def _download_from_source(
@@ -1201,10 +1233,12 @@ class DownloadManager:
             'Spotify (metadata provider via SpotifyClient; not a download source)',
         ]
 
+
 # SOURCE REGISTRY — data-driven source definitions.
 # Each entry maps a source name to its search pattern and capabilities.
 # Adding/removing sources is now a registry edit, not a code change.
 SOURCE_REGISTRY = [
+    # Download-capable sources
     # Low-risk sources
     {
         "name": "youtube-music",
@@ -1299,12 +1333,46 @@ SOURCE_REGISTRY = [
         "name": "deezer",
         "search_terms": ["deezer", "deezer.com"],
         "prefix": "dzsearch",
-        "template": "{query} deezer",
+        "template": None,
         "download_capable": True,
         "anti_scraping_risk": "medium",
+        "fallback": {"prefix": "ytsearch", "query": "{query} deezer"},
+    },
+    # Metadata-only sources (never used for downloading)
+    {
+        "name": "spotify",
+        "search_terms": ["spotify", "spotify.com"],
+        "prefix": None,
+        "template": None,
+        "download_capable": False,
+        "anti_scraping_risk": "low",
+        "metadata_provider": True,
+    },
+    {
+        "name": "discogs",
+        "search_terms": ["discogs", "discogs.com"],
+        "prefix": None,
+        "template": None,
+        "download_capable": False,
+        "anti_scraping_risk": "low",
+        "metadata_provider": True,
+    },
+    {
+        "name": "musicbrainz",
+        "search_terms": ["musicbrainz", "musicbrainz.org"],
+        "prefix": None,
+        "template": None,
+        "download_capable": False,
+        "anti_scraping_risk": "low",
+        "metadata_provider": True,
+    },
+    {
+        "name": "acoustid",
+        "search_terms": ["acoustid", "acoustid.org"],
+        "prefix": None,
+        "template": None,
+        "download_capable": False,
+        "anti_scraping_risk": "low",
+        "metadata_provider": True,
     },
 ]
-
-# SOURCE REGISTRY — data-driven source definitions.
-# Each entry maps a source name to its search pattern and capabilities.
-# Adding/removing sources is now a registry edit, not a code change.
