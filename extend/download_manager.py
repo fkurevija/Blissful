@@ -888,9 +888,24 @@ class DownloadManager:
                 continue
 
         # --- SOURCE REGISTRY SEARCH ---
+        # First, match enabled priorities against registry by name/search terms
+        priority_names = set()
+        priority_searches = set()
+        for priority in priorities:
+            if not priority.get('enabled', True):
+                continue
+            priority_names.add(priority.get('name', '').lower())
+            priority_searches.add(priority.get('search', '').lower())
+
         query_lower = search_query.lower()
         for entry in SOURCE_REGISTRY:
             matched = any(term in query_lower for term in entry["search_terms"])
+            # Also match if priority name or search matches this registry entry
+            if not matched:
+                entry_name = entry["name"].lower()
+                matched = (entry_name in priority_names or
+                           any(entry_name in s for s in priority_searches) or
+                           any(term in ' '.join(priority_names | priority_searches) for term in entry["search_terms"]))
             if not matched:
                 continue
 
@@ -912,6 +927,18 @@ class DownloadManager:
             elif entry["prefix"] is not None:
                 q = search_query.replace('"', '').replace("'", '').strip()
                 sources.append(f"{entry['prefix']}{min(10, max(1, count))}:{q}")
+                # Add fallback if specified
+                fallback = entry.get("fallback")
+                if fallback:
+                    fb_prefix = fallback.get("prefix")
+                    fb_template = fallback.get("template")
+                    fb_query = fallback.get("query", "{query}")
+                    if fb_prefix is not None:
+                        fb_q = fb_query.replace("{query}", q)
+                        sources.append(f"{fb_prefix}{min(10, max(1, count))}:{fb_q}")
+                    elif fb_template is not None:
+                        fb_q = fb_query.replace("{query}", q)
+                        sources.append(fb_template.replace("{query}", fb_q))
             elif entry["template"] is not None:
                 q = search_query.replace('"', '').replace("'", '').strip()
                 sources.append(entry["template"].replace('{query}', q))
@@ -1306,9 +1333,10 @@ SOURCE_REGISTRY = [
         "name": "deezer",
         "search_terms": ["deezer", "deezer.com"],
         "prefix": "dzsearch",
-        "template": "{query} deezer",
+        "template": None,
         "download_capable": True,
         "anti_scraping_risk": "medium",
+        "fallback": {"prefix": "ytsearch", "query": "{query} deezer"},
     },
     # Metadata-only sources (never used for downloading)
     {

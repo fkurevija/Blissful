@@ -51,6 +51,11 @@ def test_source_priorities_use_configured_depth(tmp_path):
         {'name': 'SoundCloud', 'search': 'soundcloud.com', 'enabled': True},
         {'name': 'Deezer', 'search': 'deezer.com', 'enabled': True},
     ])
-    assert sum(s.startswith('ytsearch4:') for s in sources) == 2  # YTM + Deezer fallback
-    assert sum(s.startswith('scsearch4:') for s in sources) == 1
-    assert sum(s.startswith('dzsearch4:') for s in sources) == 1
+    # YouTube Music: low-risk, full depth (4)
+    assert sum(s.startswith('ytsearch4:') for s in sources) == 1
+    # Deezer fallback: medium-risk, halved depth (2)
+    assert sum(s.startswith('ytsearch2:') for s in sources) == 1
+    # SoundCloud: medium-risk, halved depth (2)
+    assert sum(s.startswith('scsearch2:') for s in sources) == 1
+    # Deezer primary: medium-risk, halved depth (2)
+    assert sum(s.startswith('dzsearch2:') for s in sources) == 1
