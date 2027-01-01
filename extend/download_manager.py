@@ -850,7 +850,11 @@ class DownloadManager:
     # Source construction
     # ------------------------------------------------------------------
     def _build_source_list(self, search_query: str, priorities: list) -> list:
-        """Build ordered source list based on priorities."""
+        """Build ordered source list based on priorities.
+
+        Spotify is a metadata provider only - it is never a download source
+        and never falls back to a YouTube search here.
+        """
         sources = []
 
         for priority in priorities:
