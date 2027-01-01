@@ -248,14 +248,18 @@ def _cleanup_impl(self, record_ids=None, apply=False, wait_minutes=10,
     baseline_cache = {}
     grand_total_tracks = 0
     for aid in by_album:
-        baseline = client.get_album_tracks(aid) or []
-        # Exclude permanently failed tracks from backfill.
+        raw_tracks = client.get_album_tracks(aid) or []
+        # Lidarr's truth: how many tracks the album actually lacks files for.
+        # This — not the cache-filtered view — decides "already imported".
+        raw_missing = self._missing_count(raw_tracks)
+        # Exclude permanently failed tracks from the gap-fill scope only.
+        baseline = raw_tracks
         if self.failed_track_cache:
-            baseline = [t for t in baseline
+            baseline = [t for t in raw_tracks
                         if not self.failed_track_cache.is_excluded(
                             aid, str(t.get('title') or ''))]
         missing = self._missing_count(baseline)
-        baseline_cache[aid] = (baseline, missing)
+        baseline_cache[aid] = (baseline, missing, raw_missing)
         grand_total_tracks += missing
 
     for index, (album_id, records) in enumerate(by_album.items(), 1):
@@ -280,10 +284,10 @@ def _cleanup_impl(self, record_ids=None, apply=False, wait_minutes=10,
                         kind=CLEANUP)
                 continue
 
-            baseline, baseline_missing = baseline_cache[album_id]
-            if baseline_missing == 0:
-                # Lidarr already has every track: the torrent is only
-                # stuck in its queue. Remove it without re-downloading.
+            baseline, baseline_missing, raw_missing = baseline_cache[album_id]
+            if raw_missing == 0:
+                # Lidarr already has files for every track: the torrent is
+                # only stuck in its queue. Remove it without re-downloading.
                 report['skipped'].append({
                     'album': album_id, 'title': title,
                     'reason': 'already imported in Lidarr - no missing tracks',
@@ -292,6 +296,22 @@ def _cleanup_impl(self, record_ids=None, apply=False, wait_minutes=10,
                 if apply:
                     self._remove_stale_queue_records(
                         client, records, report, album_id, title)
+                continue
+            if baseline_missing == 0:
+                # Every track Lidarr still lacks is permanently failed in the
+                # gap-fill cache. That is NOT "already imported": the album
+                # has no files (observed live: an album whose 4 tracks all
+                # failed duration checks on Dec 18 read as complete on the
+                # next run, and its queue entry was deleted, silently
+                # untracking a missing album). Keep the entry visible for
+                # human review instead.
+                report['skipped'].append({
+                    'album': album_id, 'title': title,
+                    'reason': 'all missing tracks permanently failed - '
+                              'album still missing on disk; queue entry '
+                              'kept for review',
+                    'ids': [record.get('id') for record in records],
+                })
                 continue
 
             if progress_hook is None:

@@ -993,6 +993,69 @@ def test_cleanup_cancelled_run_reports_cancelled(tmp_path, monkeypatch):
     assert job['result']['dry_run'] is False
 
 
+def test_cleanup_keeps_queue_entry_when_all_missing_tracks_permanently_failed(tmp_path, monkeypatch):
+    """An album whose every missing track is cache-failed is NOT 'already imported'.
+
+    Live incident (2026-12-31): album 54616's four tracks all failed duration
+    checks on Dec 18 and were marked permanently failed. The next cleanup run
+    excluded them from the baseline, saw zero missing tracks, declared the
+    album 'already imported in Lidarr', and deleted its stale queue entry —
+    silently untracking an album that has no files on disk. The verdict must
+    be based on Lidarr's raw track state: the entry stays, with an honest
+    reason, for human review.
+    """
+    import extend.wanted_search as wanted_mod
+    monkeypatch.setattr(wanted_mod.time, 'sleep', lambda *a, **k: None)
+
+    deleted = []
+
+    class Client:
+        def get_all_queue_records(self, page_size=200):
+            return [{'id': 11, 'albumId': 10, 'downloadId': 'd1',
+                     'title': 'Stalled album',
+                     'errorMessage': 'The download is stalled with no connections'}]
+
+        def get_album(self, aid):
+            return {'title': 'Stalled album', 'artist': {'artistName': 'A'}}
+
+        def get_album_tracks(self, aid):
+            # Two tracks, neither with a file — and both permanently failed
+            # in the gap-fill cache (excluded below).
+            return [{'id': 1, 'title': 'Track One', 'hasFile': False},
+                    {'id': 2, 'title': 'Track Two', 'hasFile': False}]
+
+        def delete_queue_item(self, rid, **kwargs):
+            deleted.append(rid)
+            return {'success': True}
+
+    class AllFailedCache:
+        def is_excluded(self, album_id, track_title):
+            return True
+
+    class Gapfill:
+        def gapfill_album(self, *args, **kwargs):
+            raise AssertionError(
+                'a fully cache-failed album must not be gap-filled or deleted')
+
+    svc = _wanted_service(tmp_path, client=Client(), gapfill=Gapfill())
+    svc.failed_track_cache = AllFailedCache()
+
+    report = svc.cleanup_stale(apply=True, wait_minutes=1)
+
+    assert report['counts']['deleted'] == 0
+    assert deleted == []
+    assert report['counts']['imported'] == 0
+    assert report['counts']['skipped'] == 1
+    reason = report['skipped'][0]['reason']
+    assert 'permanently failed' in reason
+    assert 'kept for review' in reason
+
+    last_activity = svc.get_last_activity()
+    assert last_activity['dry_run'] is False
+    assert last_activity['skipped'] == 1
+    assert last_activity['deleted'] == 0
+
+
 def test_get_stale_resolves_album_metadata_from_lidarr(tmp_path):
     """Queue rows carry only albumId; stale list must show artist/album.
 
