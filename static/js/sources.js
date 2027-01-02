@@ -91,41 +91,45 @@ function renderSourceItems(items) {
     if (typeof checkYouTubeLoginStatus === 'function') checkYouTubeLoginStatus();
 }
 
-// Populate all searchable sources from API
+// Populate all searchable sources from SOURCE_REGISTRY
 async function populateAllSearchableSources() {
     try {
-        const response = await fetch('/api/supported-sources?music_only=false');
+        const response = await fetch('/api/source-registry');
         const data = await response.json();
         
         if (!data.success) {
-            console.error('Failed to load sources');
+            console.error('Failed to load source registry');
             return;
         }
         
-        // Filter to only searchable sources and sort by tier
+        // Filter to only download-capable sources and sort by risk (low risk first)
         const searchableSources = data.sources
-            .filter(source => source.search_supported)
+            .filter(source => source.download_capable)
             .sort((a, b) => {
-                if (a.tier !== b.tier) return a.tier - b.tier;
-                return a.name.localeCompare(b.name);
+                // Low risk first, then alphabetically
+                const riskOrder = { low: 1, medium: 2, high: 3, very_high: 4 };
+                const aRisk = riskOrder[a.anti_scraping_risk] || 1;
+                const bRisk = riskOrder[b.anti_scraping_risk] || 1;
+                if (aRisk !== bRisk) return aRisk - bRisk;
+                return a.display_name.localeCompare(b.display_name);
             });
         
         const container = document.getElementById('sourcePriorityList');
         if (!container) return;
         const defaults = searchableSources.map(source => ({
-            name: source.name,
-            search: source.ie_key || source.name.toLowerCase(),
+            name: source.display_name,
+            search: source.name,
             enabled: true,
-            tier: source.tier,
-            description: source.description
+            tier: source.anti_scraping_risk === 'low' ? 1 : 2,
+            description: `${source.prefix || source.template || 'custom'} source`
         }));
         setSourceState(defaults);
         renderSourceItems(defaults);
         if (typeof checkYouTubeLoginStatus === 'function') checkYouTubeLoginStatus();
-        console.log(`✅ Loaded ${searchableSources.length} searchable sources`);
+        console.log(`✅ Loaded ${searchableSources.length} download-capable sources from registry`);
         
     } catch (error) {
-        console.error('Error loading sources:', error);
+        console.error('Error loading source registry:', error);
         const container = document.getElementById('sourcePriorityList');
         container.innerHTML = `
             <div class="source-placeholder">

@@ -14,6 +14,7 @@ from .login_throttle import LoginThrottle, RedisLoginThrottle
 from . import meta_tronome
 from .youtube_login import YouTubeLoginService
 from .lidarr_client import create_lidarr_client
+from .download_manager import SOURCE_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -1142,6 +1143,29 @@ def register_routes(app, config_manager, request_client=None, download_manager=N
         
         result = sources_api.get_supported_sources(category, tier, search_query, music_only)
         return jsonify(result)
+
+    @app.route('/api/source-registry', methods=['GET'])
+    def get_source_registry():
+        """Get the SOURCE_REGISTRY used by the download manager"""
+        sources = []
+        for entry in SOURCE_REGISTRY:
+            sources.append({
+                'name': entry.get('name'),
+                'display_name': entry.get('name', '').replace('-', ' ').replace('_', ' ').title(),
+                'search_terms': entry.get('search_terms', []),
+                'prefix': entry.get('prefix'),
+                'template': entry.get('template'),
+                'download_capable': entry.get('download_capable', True),
+                'anti_scraping_risk': entry.get('anti_scraping_risk', 'low'),
+                'metadata_provider': entry.get('metadata_provider', False),
+                'fallback': entry.get('fallback'),
+                'enabled': True
+            })
+        return jsonify({
+            'success': True,
+            'sources': sources,
+            'total': len(sources)
+        })
 
     @app.route('/api/sources/search', methods=['GET'])
     def search_sources():
