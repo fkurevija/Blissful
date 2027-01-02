@@ -52,7 +52,7 @@ function syncSourceStateFromDom() {
     setSourceState(next);
 }
 
-// Load source priorities - shows ALL searchable sources
+// Load source priorities - merge saved priorities with registry sources
 function loadSourcePriorities(priorities) {
     // Spotify, Discogs and AcoustID are metadata-only; hide stale saved entries.
     const visible = (priorities || []).filter(source =>
@@ -65,8 +65,68 @@ function loadSourcePriorities(priorities) {
             tier: source.tier || 4,
             description: source.description || ''
         }));
+
+    // Merge with registry sources: add any download-capable registry sources
+    // that aren't already in the saved priorities (by name/search)
+    const existingKeys = new Set(visible.map(s => sourceKey({ name: s.name, search: s.search })));
+    
+    // We'll fetch registry and merge after render; for now just render what we have
     setSourceState(visible);
     renderSourceItems(visible);
+
+    // If we have saved priorities, also fetch registry to add missing sources
+    if (visible.length > 0) {
+        mergeRegistrySources(visible);
+    } else {
+        // No saved priorities - will be populated by populateAllSearchableSources
+        setTimeout(() => {
+            populateAllSearchableSources();
+            if (typeof checkYouTubeLoginStatus === 'function') checkYouTubeLoginStatus();
+        }, 100);
+    }
+}
+
+// Merge registry sources with existing saved priorities
+async function mergeRegistrySources(existingSources) {
+    try {
+        const response = await fetch('/api/source-registry');
+        const data = await response.json();
+        
+        if (!data.success) return;
+        
+        const existingKeys = new Set(existingSources.map(s => sourceKey({ name: s.name, search: s.search })));
+        
+        // Filter to download-capable sources not already in saved priorities
+        const registrySources = data.sources
+            .filter(source => source.download_capable)
+            .filter(source => !existingKeys.has(sourceKey({ name: source.display_name, search: source.name })))
+            .sort((a, b) => {
+                const riskOrder = { low: 1, medium: 2, high: 3, very_high: 4 };
+                const aRisk = riskOrder[a.anti_scraping_risk] || 1;
+                const bRisk = riskOrder[b.anti_scraping_risk] || 1;
+                if (aRisk !== bRisk) return aRisk - bRisk;
+                return a.display_name.localeCompare(b.display_name);
+            });
+        
+        if (registrySources.length === 0) return;
+        
+        const newSources = registrySources.map(source => ({
+            name: source.display_name,
+            search: source.name,
+            enabled: true,
+            tier: source.anti_scraping_risk === 'low' ? 1 : 2,
+            description: `${source.prefix || source.template || 'custom'} source`
+        }));
+        
+        // Append new sources to existing state
+        const combined = [...existingSources, ...newSources];
+        setSourceState(combined);
+        renderSourceItems(combined);
+        console.log(`✅ Merged ${newSources.length} new sources from registry`);
+        
+    } catch (error) {
+        console.error('Error merging registry sources:', error);
+    }
 }
 
 function renderSourceItems(items) {
