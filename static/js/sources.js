@@ -52,95 +52,68 @@ function syncSourceStateFromDom() {
     setSourceState(next);
 }
 
-// Load source priorities - merge saved priorities with registry sources
-function loadSourcePriorities(priorities) {
-    // Spotify, Discogs and AcoustID are metadata-only; hide stale saved entries.
-    const visible = (priorities || []).filter(source =>
-        !/spotify|discog|acoustid|chromaprint|musicbrainz|mbid/i.test(source.name || '') &&
-        !/spotify|discog|acoustid|chromaprint|musicbrainz|mbid/i.test(source.search || ''))
-        .map(source => ({
-            name: source.name,
-            search: source.search || String(source.name || '').toLowerCase(),
-            enabled: source.enabled !== false,
-            tier: source.tier || 4,
-            description: source.description || ''
-        }));
-
-    // Merge with registry sources: add any download-capable registry sources
-    // that aren't already in the saved priorities (by name/search)
-    const existingKeys = new Set(visible.map(s => sourceKey({ name: s.name, search: s.search })));
-    
-    // We'll fetch registry and merge after render; for now just render what we have
-    setSourceState(visible);
-    renderSourceItems(visible);
-
-    // If we have saved priorities, also fetch registry to add missing sources
-    if (visible.length > 0) {
-        mergeRegistrySources(visible);
-    } else {
-        // No saved priorities - will be populated by populateAllSearchableSources
-        setTimeout(() => {
-            populateAllSearchableSources();
-            if (typeof checkYouTubeLoginStatus === 'function') checkYouTubeLoginStatus();
-        }, 100);
-    }
-}
-
-// Merge registry sources with existing saved priorities
-async function mergeRegistrySources(existingSources) {
+// Load source priorities - registry is source of truth, config is user overlay
+async function loadSourcePriorities(priorities) {
     try {
-        const response = await fetch('/api/source-registry');
-        const data = await response.json();
+        // Fetch registry first (authoritative source list)
+        const registryResponse = await fetch('/api/source-registry');
+        const registryData = await registryResponse.json();
         
-        if (!data.success) return;
+        if (!registryData.success) {
+            console.error('Failed to load source registry');
+            return;
+        }
         
-        const existingKeys = new Set(existingSources.map(s => sourceKey({ name: s.name, search: s.search })));
+        // Build config lookup by search key
+        const configByKey = new Map();
+        (priorities || []).forEach(source => {
+            const key = sourceKey({ name: source.name, search: source.search });
+            configByKey.set(key, source);
+        });
         
-        // Filter to download-capable sources not already in saved priorities
-        const registrySources = data.sources
+        // Filter to download-capable registry sources, apply config overlay
+        const sources = registryData.sources
             .filter(source => source.download_capable)
-            .filter(source => !existingKeys.has(sourceKey({ name: source.display_name, search: source.name })))
             .sort((a, b) => {
                 const riskOrder = { low: 1, medium: 2, high: 3, very_high: 4 };
                 const aRisk = riskOrder[a.anti_scraping_risk] || 1;
                 const bRisk = riskOrder[b.anti_scraping_risk] || 1;
                 if (aRisk !== bRisk) return aRisk - bRisk;
                 return a.display_name.localeCompare(b.display_name);
+            })
+            .map(source => {
+                const key = sourceKey({ name: source.display_name, search: source.name });
+                const config = configByKey.get(key);
+                return {
+                    name: source.display_name,
+                    search: source.name,
+                    enabled: config?.enabled ?? true,
+                    tier: config?.tier ?? (source.anti_scraping_risk === 'low' ? 1 : 2),
+                    description: config?.description ?? `${source.prefix || source.template || 'custom'} source`
+                };
             });
         
-        if (registrySources.length === 0) return;
+        setSourceState(sources);
+        renderSourceItems(sources);
+        console.log(`✅ Loaded ${sources.length} sources from registry`);
         
-        const newSources = registrySources.map(source => ({
-            name: source.display_name,
-            search: source.name,
-            enabled: true,
-            tier: source.anti_scraping_risk === 'low' ? 1 : 2,
-            description: `${source.prefix || source.template || 'custom'} source`
-        }));
-        
-        // Append new sources to existing state
-        const combined = [...existingSources, ...newSources];
-        setSourceState(combined);
-        renderSourceItems(combined);
-        console.log(`✅ Merged ${newSources.length} new sources from registry`);
-        
-        // Update config with merged sources so it becomes the source of truth
-        await updateConfigSourcePriorities(combined);
+        // Sync config: remove stale entries, add missing registry sources
+        await syncConfigWithRegistry(sources);
         
     } catch (error) {
-        console.error('Error merging registry sources:', error);
+        console.error('Error loading source priorities:', error);
     }
 }
 
-// Update config with merged source priorities
-async function updateConfigSourcePriorities(sources) {
+// Sync config with registry - config becomes user preference overlay only
+async function syncConfigWithRegistry(sources) {
     try {
         const response = await fetch('/api/config');
         const config = await response.json();
         
         if (!config.success) return;
         
-        // Map UI sources back to config format
+        // Map current UI sources back to config format (only user-editable fields)
         const configSources = sources.map(source => ({
             name: source.name,
             search: source.search,
@@ -157,9 +130,9 @@ async function updateConfigSourcePriorities(sources) {
             body: JSON.stringify({ config: updatedConfig })
         });
         
-        console.log('✅ Config updated with merged source priorities');
+        console.log('✅ Config synced with registry');
     } catch (error) {
-        console.error('Error updating config:', error);
+        console.error('Error syncing config:', error);
     }
 }
 
