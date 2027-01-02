@@ -124,13 +124,7 @@ async function loadSourcePriorities(priorities) {
 // Sync config with registry - config becomes user preference overlay only
 async function syncConfigWithRegistry(sources) {
     try {
-        const response = await fetch('/api/config');
-        const config = await response.json();
-        
-        // GET /api/config returns the raw config dict (no success field)
-        const configData = config.config || config;
-        
-        // Map current UI sources back to config format (only user-editable fields)
+        // POST only the changed slice; backend merges and preserves unrelated fields/secrets
         const configSources = sources.map(source => ({
             name: source.name,
             search: source.search,
@@ -139,12 +133,10 @@ async function syncConfigWithRegistry(sources) {
             description: source.description
         }));
         
-        const updatedConfig = { ...configData, source_priorities: configSources };
-        
         await fetch('/api/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(updatedConfig)
+            body: JSON.stringify({ source_priorities: configSources })
         });
         
         console.log('✅ Config synced with registry');
