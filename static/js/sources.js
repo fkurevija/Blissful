@@ -23,7 +23,7 @@ function setSourceState(list) {
 }
 
 function sourceKey(source) {
-    return String(source.name || '') + '\u0000' + String(source.search || String(source.name || '').toLowerCase());
+    return String(source.name || '').toLowerCase() + '\u0000' + String(source.search || String(source.name || '').toLowerCase()).toLowerCase();
 }
 
 // Rebuild the state slice from DOM *data attributes* after a drag or toggle.
@@ -54,6 +54,22 @@ function syncSourceStateFromDom() {
 
 // Load source priorities - registry is source of truth, config is user overlay
 async function loadSourcePriorities(priorities) {
+    // Render saved config as fallback immediately (in case registry fails)
+    const savedSources = (priorities || []).filter(source =>
+        !/spotify|discog|acoustid|chromaprint|musicbrainz|mbid/i.test(source.name || '') &&
+        !/spotify|discog|acoustid|chromaprint|musicbrainz|mbid/i.test(source.search || ''))
+        .map(source => ({
+            name: source.name,
+            search: source.search || String(source.name || '').toLowerCase(),
+            enabled: source.enabled !== false,
+            tier: source.tier || 4,
+            description: source.description || ''
+        }));
+    if (savedSources.length > 0) {
+        setSourceState(savedSources);
+        renderSourceItems(savedSources);
+    }
+
     try {
         // Fetch registry first (authoritative source list)
         const registryResponse = await fetch('/api/source-registry');
@@ -111,7 +127,8 @@ async function syncConfigWithRegistry(sources) {
         const response = await fetch('/api/config');
         const config = await response.json();
         
-        if (!config.success) return;
+        // GET /api/config returns the raw config dict (no success field)
+        const configData = config.config || config;
         
         // Map current UI sources back to config format (only user-editable fields)
         const configSources = sources.map(source => ({
@@ -122,12 +139,12 @@ async function syncConfigWithRegistry(sources) {
             description: source.description
         }));
         
-        const updatedConfig = { ...config.config, source_priorities: configSources };
+        const updatedConfig = { ...configData, source_priorities: configSources };
         
         await fetch('/api/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ config: updatedConfig })
+            body: JSON.stringify(updatedConfig)
         });
         
         console.log('✅ Config synced with registry');
