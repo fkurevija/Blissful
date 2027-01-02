@@ -321,10 +321,6 @@ async function saveConfiguration() {
         config.lidarr_path_mapping = getPathMappings();
         config.source_priorities = getSourcePriorities();   // state, not DOM text
         config.youtube_cookies = cfg[COOKIES_FIELD.key];
-        if (!Array.isArray(config.allowed_target_roots) || !config.allowed_target_roots.length) {
-                    showNotification('Allowed target roots must contain at least one path.', 'error');
-                    return false;
-                }
 
         const loggable = Object.assign({}, config);
         for (const key of SECRET_KEYS) {
