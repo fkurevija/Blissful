@@ -124,8 +124,42 @@ async function mergeRegistrySources(existingSources) {
         renderSourceItems(combined);
         console.log(`✅ Merged ${newSources.length} new sources from registry`);
         
+        // Update config with merged sources so it becomes the source of truth
+        await updateConfigSourcePriorities(combined);
+        
     } catch (error) {
         console.error('Error merging registry sources:', error);
+    }
+}
+
+// Update config with merged source priorities
+async function updateConfigSourcePriorities(sources) {
+    try {
+        const response = await fetch('/api/config');
+        const config = await response.json();
+        
+        if (!config.success) return;
+        
+        // Map UI sources back to config format
+        const configSources = sources.map(source => ({
+            name: source.name,
+            search: source.search,
+            enabled: source.enabled,
+            tier: source.tier,
+            description: source.description
+        }));
+        
+        const updatedConfig = { ...config.config, source_priorities: configSources };
+        
+        await fetch('/api/config', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ config: updatedConfig })
+        });
+        
+        console.log('✅ Config updated with merged source priorities');
+    } catch (error) {
+        console.error('Error updating config:', error);
     }
 }
 
