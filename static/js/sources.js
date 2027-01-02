@@ -54,7 +54,9 @@ function syncSourceStateFromDom() {
 
 // Load source priorities - registry is source of truth, config is user overlay
 async function loadSourcePriorities(priorities) {
-    // Render saved config as fallback immediately (in case registry fails)
+    // Render saved config as fallback immediately (visual only, no state patch)
+    // State is patched only after registry resolves; config sync happens in background.
+    // Callers fire-and-forget; don't assume config is synced when this returns.
     const savedSources = (priorities || []).filter(source =>
         !/spotify|discog|acoustid|chromaprint|musicbrainz|mbid/i.test(source.name || '') &&
         !/spotify|discog|acoustid|chromaprint|musicbrainz|mbid/i.test(source.search || ''))
@@ -66,13 +68,13 @@ async function loadSourcePriorities(priorities) {
             description: source.description || ''
         }));
     if (savedSources.length > 0) {
-        setSourceState(savedSources);
-        renderSourceItems(savedSources);
+        renderSourceItems(savedSources); // visual fallback only
     }
 
     try {
         // Fetch registry first (authoritative source list)
         const registryResponse = await fetch('/api/source-registry');
+        if (!registryResponse.ok) throw new Error(`Registry fetch failed: ${registryResponse.status}`);
         const registryData = await registryResponse.json();
         
         if (!registryData.success) {
@@ -133,11 +135,12 @@ async function syncConfigWithRegistry(sources) {
             description: source.description
         }));
         
-        await fetch('/api/config', {
+        const response = await fetch('/api/config', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ source_priorities: configSources })
         });
+        if (!response.ok) throw new Error(`Config sync failed: ${response.status}`);
         
         console.log('✅ Config synced with registry');
     } catch (error) {
@@ -171,6 +174,7 @@ function renderSourceItems(items) {
 async function populateAllSearchableSources() {
     try {
         const response = await fetch('/api/source-registry');
+        if (!response.ok) throw new Error(`Registry fetch failed: ${response.status}`);
         const data = await response.json();
         
         if (!data.success) {
@@ -190,7 +194,11 @@ async function populateAllSearchableSources() {
                 return a.display_name.localeCompare(b.display_name);
             });
         
-        const container = document.getElementById('sourcePriorityList');
+        // Guard: empty registry
+        if (searchableSources.length === 0) {
+            console.warn('No download-capable sources in registry');
+            return;
+        }
         if (!container) return;
         const defaults = searchableSources.map(source => ({
             name: source.display_name,
